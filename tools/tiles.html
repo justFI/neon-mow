@@ -1,0 +1,138 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>tiles</title>
+<style>body{margin:0;background:#111;display:flex;gap:8px;padding:8px}canvas{width:256px;height:256px;image-rendering:pixelated}</style>
+</head><body>
+<div id="box"></div>
+<script>
+// 只画"地面地块"贴图：与 tools/studio/studio.js 同一套 2D 程序化思路，独立一份，避免动到角色渲染
+function seeded(seed) { let s = seed; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+
+function roundRect(x, px, py, w, h, r) {
+  x.beginPath();
+  x.moveTo(px + r, py);
+  x.lineTo(px + w - r, py); x.quadraticCurveTo(px + w, py, px + w, py + r);
+  x.lineTo(px + w, py + h - r); x.quadraticCurveTo(px + w, py + h, px + w - r, py + h);
+  x.lineTo(px + r, py + h); x.quadraticCurveTo(px, py + h, px, py + h - r);
+  x.lineTo(px, py + r); x.quadraticCurveTo(px, py, px + r, py);
+  x.closePath();
+}
+
+// 黑曜石 / 深渊地块：深紫底 + 大块黑曜石板 + 品红发光裂纹
+function makeVoidTile(size = 256, seed = 31) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const x = c.getContext('2d');
+  const rnd = seeded(seed);
+
+  const g = x.createLinearGradient(0, 0, size, size);
+  g.addColorStop(0, '#250d30');
+  g.addColorStop(0.45, '#170720');
+  g.addColorStop(1, '#2b0f36');
+  x.fillStyle = g;
+  x.fillRect(0, 0, size, size);
+
+  // 无缝平铺：所有图形在 9 个偏移位置各画一遍
+  const wrap = (fn) => {
+    for (let dx = -size; dx <= size; dx += size) {
+      for (let dy = -size; dy <= size; dy += size) {
+        x.save(); x.translate(dx, dy); fn(); x.restore();
+      }
+    }
+  };
+
+  // 黑曜石板（带一点倾斜与厚度感）
+  for (let i = 0; i < 9; i++) {
+    const px = rnd() * size, py = rnd() * size;
+    const w = 40 + rnd() * 62, h = 30 + rnd() * 48;
+    const rot = (rnd() - 0.5) * 0.55;
+    const v = 0.85 + rnd() * 0.4;
+    wrap(() => {
+      x.save();
+      x.translate(px, py); x.rotate(rot);
+      // 板底阴影
+      x.fillStyle = 'rgba(8,2,14,0.55)';
+      roundRect(x, -w / 2 + 3, -h / 2 + 4, w, h, 7); x.fill();
+      // 板面
+      x.fillStyle = `rgb(${46 * v | 0},${24 * v | 0},${62 * v | 0})`;
+      roundRect(x, -w / 2, -h / 2, w, h, 6); x.fill();
+      // 边缘冷光
+      x.strokeStyle = 'rgba(168,110,255,0.22)'; x.lineWidth = 2;
+      roundRect(x, -w / 2, -h / 2, w, h, 6); x.stroke();
+      // 顶部高光
+      x.strokeStyle = 'rgba(255,210,255,0.10)'; x.lineWidth = 1.5;
+      x.beginPath(); x.moveTo(-w / 2 + 5, -h / 2 + 4); x.lineTo(w / 2 - 6, -h / 2 + 4); x.stroke();
+      x.restore();
+    });
+  }
+
+  // 板缝：细密黑线，让石板之间有"掉进深渊"的深度
+  x.strokeStyle = 'rgba(6,2,10,0.75)';
+  x.lineWidth = 2.5;
+  for (let i = 0; i < 5; i++) {
+    const p = rnd() * size;
+    x.beginPath();
+    if (i % 2 === 0) { x.moveTo(0, p); x.lineTo(size, p + (rnd() - 0.5) * 10); }
+    else { x.moveTo(p, 0); x.lineTo(p + (rnd() - 0.5) * 10, size); }
+    x.stroke();
+  }
+
+  // 发光裂纹（品红）
+  for (let i = 0; i < 5; i++) {
+    const sx = rnd() * size, sy = rnd() * size;
+    const pts = [[sx, sy]];
+    let cx = sx, cy = sy, ang = rnd() * Math.PI * 2;
+    for (let k = 0; k < 5; k++) {
+      ang += (rnd() - 0.5) * 1.1;
+      cx += Math.cos(ang) * (10 + rnd() * 16);
+      cy += Math.sin(ang) * (10 + rnd() * 16);
+      pts.push([cx, cy]);
+    }
+    wrap(() => {
+      x.save();
+      x.shadowColor = 'rgba(255,70,210,0.65)'; x.shadowBlur = 4;
+      x.strokeStyle = 'rgba(238,110,206,0.55)'; x.lineWidth = 1.4;
+      x.beginPath(); x.moveTo(pts[0][0], pts[0][1]);
+      for (let k = 1; k < pts.length; k++) x.lineTo(pts[k][0], pts[k][1]);
+      x.stroke();
+      x.restore();
+    });
+  }
+
+  // 裂纹处的辉光点
+  for (let i = 0; i < 6; i++) {
+    const px = rnd() * size, py = rnd() * size, r = 5 + rnd() * 9;
+    wrap(() => {
+      const rg = x.createRadialGradient(px, py, 0, px, py, r);
+      rg.addColorStop(0, 'rgba(255,150,235,0.26)');
+      rg.addColorStop(1, 'rgba(255,80,200,0)');
+      x.fillStyle = rg;
+      x.beginPath(); x.arc(px, py, r, 0, 7); x.fill();
+    });
+  }
+
+  // 细小余烬
+  for (let i = 0; i < 70; i++) {
+    x.fillStyle = rnd() > 0.45 ? 'rgba(255,170,240,0.36)' : 'rgba(150,90,255,0.22)';
+    const s = 1 + rnd() * 1.6;
+    x.fillRect(rnd() * size, rnd() * size, s, s);
+  }
+
+  // 噪点，压掉塑料感
+  for (let i = 0; i < 900; i++) {
+    x.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.07)';
+    x.fillRect(rnd() * size, rnd() * size, 2, 2);
+  }
+  return c;
+}
+
+const TILES = { 'tile-void': makeVoidTile };
+globalThis.__TILES__ = {};
+const box = document.getElementById('box');
+for (const [name, fn] of Object.entries(TILES)) {
+  const c = fn(256);
+  globalThis.__TILES__[name] = c.toDataURL('image/png');
+  box.appendChild(c);
+}
+globalThis.__TILES_READY__ = true;
+</script>
+</body></html>

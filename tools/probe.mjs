@@ -1,0 +1,11 @@
+import { chromium } from 'playwright-core';
+import path from 'node:path';
+const root = '/Users/yangyaohui/Doubao/chats/2026-11-20/new-chat/neon-mow';
+const browser = await chromium.launch({ channel:'chrome', headless:true, args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader','--no-sandbox'] });
+const page = await browser.newPage({ viewport:{width:390,height:844}, deviceScaleFactor:2 });
+page.on('console', m => console.log('CONSOLE', m.type(), m.text()));
+page.on('pageerror', e => console.log('PAGEERROR', e.stack || e.message));
+await page.goto('file://' + encodeURI(path.join(root,'霓虹割草_可玩版.html')), {waitUntil:'load'});
+await page.waitForTimeout(1500);
+console.log('HAS_GAME', await page.evaluate(()=> !!globalThis.__NEON_MOW__));
+await browser.close();

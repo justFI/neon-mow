@@ -1,0 +1,46 @@
+import { execSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+process.chdir(root);
+
+const run = (cmd) => {
+  console.log('>', cmd);
+  execSync(cmd, { stdio: 'inherit' });
+};
+
+// 1) 浏览器单文件版
+run('npx --yes esbuild src/main.js --bundle --format=iife --minify --target=es2020 --alias:three=./vendor/three.min.js ' +
+    '--outfile=build/main.bundle.js');
+
+const tpl = fs.readFileSync('web/index.html', 'utf8');
+const js = fs.readFileSync('build/main.bundle.js', 'utf8').replace(/<\/script>/g, '<\\/script>');
+const inline = `<script>\n${js}\n</script>`;
+const outHtml = tpl.replace(
+  '<script type="module" src="../src/main.js"></script>',
+  () => inline
+);
+fs.writeFileSync('霓虹割草_可玩版.html', outHtml);
+const kb = (fs.statSync('霓虹割草_可玩版.html').size / 1024).toFixed(0);
+console.log(`✓ 单文件版 霓虹割草_可玩版.html  ${kb} KB`);
+
+// 3) 海外 H5 门户提交包（Poki / CrazyGames）：单文件 + 各自 SDK 注入
+const portals = {
+  poki: `<script>window.__WEB_PLATFORM__='poki';</script><script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js"></script>`,
+  crazygames: `<script>window.__WEB_PLATFORM__='crazygames';</script><script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>`,
+};
+for (const [name, tags] of Object.entries(portals)) {
+  const dir = `web-dist/${name}`;
+  fs.mkdirSync(dir, { recursive: true });
+  const html = outHtml.replace('<body>', () => `<body>\n${tags}`);
+  fs.writeFileSync(`${dir}/index.html`, html);
+  console.log(`✓ 海外门户包 ${dir}/index.html  ${(html.length / 1024).toFixed(0)} KB`);
+}
+
+// 2) 抖音小游戏包
+run('npx --yes esbuild minigame/entry.js --bundle --format=iife --minify --target=es2020 --alias:three=./vendor/three.min.js ' +
+    '--outfile=minigame/game.js');
+
+const gkb = (fs.statSync('minigame/game.js').size / 1024).toFixed(0);
+console.log(`✓ 抖音小游戏 main bundle  minigame/game.js  ${gkb} KB`);

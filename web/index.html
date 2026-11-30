@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>NEON SWARM</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #04060c; overflow: hidden; }
+  body { touch-action: none; -webkit-user-select: none; user-select: none; }
+  #game { display: block; width: 100vw; height: 100vh; }
+  #hint {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    color: #4DE2FF; font: 500 16px/1.6 "PingFang SC", sans-serif; text-align: center;
+    pointer-events: none; transition: opacity .4s;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hint">Loading… 加载中…</div>
+<script type="module" src="../src/main.js"></script>
+<script>
+  setTimeout(() => { const h = document.getElementById('hint'); if (h) h.style.opacity = '0'; }, 600);
+</script>
+</body>
+</html>

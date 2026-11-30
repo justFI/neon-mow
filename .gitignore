@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+tools/node_modules/
+tools/shots/
+build/
+web-dist/
+meshy_output/
+*.log

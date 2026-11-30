@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>法师八方向立绘</title></head>
+<body>
+<script type="module">
+import { renderMage8 } from './studio.js';
+const { frames, anchors } = renderMage8();
+globalThis.__MAGE8__ = { frames, anchors };
+const keys = ['front', 'frontside', 'side', 'backside', 'back'];
+document.body.style.cssText = 'margin:0;background:#20222e;display:grid;grid-template-columns:repeat(5,256px);';
+for (let r = 0; r < 2; r++) {
+  for (let c = 0; c < 5; c++) {
+    const key = (r === 1 ? 'mage-cast-' : 'mage-') + keys[c];
+    const img = new Image();
+    img.width = 256; img.height = 256;
+    img.onerror = () => console.log('IMG-FAIL', key);
+    img.src = frames[key];
+    document.body.appendChild(img);
+  }
+}
+globalThis.__MAGE8_READY__ = true;
+</script>
+</body>
+</html>

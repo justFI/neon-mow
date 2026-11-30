@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NEON SWARM — Store Covers</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #060816;
+    font-family: "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+  }
+
+  .canvas {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background: #060816;
+  }
+
+  /* ── Shared Title Style (matches in-game _titleBlock: white->ice-cyan gradient + dual cyan glow + magenta underline) ── */
+  .title-wrap {
+    position: relative;
+    display: inline-block;
+  }
+  .title-glow,
+  .title-fill {
+    font-family: "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+    font-weight: 900;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    white-space: pre-line;
+    user-select: none;
+  }
+  .title-glow {
+    position: absolute;
+    inset: 0;
+    color: rgba(175, 239, 255, 0.9);
+    text-shadow:
+      0 4px 18px rgba(4, 6, 18, 0.92),
+      0 0 22px rgba(77, 226, 255, 0.95),
+      0 0 54px rgba(77, 226, 255, 0.68),
+      0 0 96px rgba(36, 175, 255, 0.42);
+    pointer-events: none;
+  }
+  .title-fill {
+    position: relative;
+    background: linear-gradient(180deg, #FFFFFF 0%, #F4FCFF 62%, #AFEFFF 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+
+  .underline {
+    height: 4px;
+    border-radius: 999px;
+    background: linear-gradient(
+      90deg,
+      rgba(255, 79, 176, 0) 0%,
+      rgba(255, 79, 176, 0.95) 50%,
+      rgba(255, 79, 176, 0) 100%
+    );
+    box-shadow: 0 0 18px rgba(255, 79, 176, 0.8), 0 0 34px rgba(255, 79, 176, 0.45);
+  }
+
+  .tagline {
+    color: #E2F6FF;
+    font-weight: 700;
+    letter-spacing: 0.035em;
+    text-shadow:
+      0 2px 12px rgba(4, 6, 18, 0.98),
+      0 0 18px rgba(77, 226, 255, 0.45);
+  }
+
+  /* ────────────────────────────────────────────────
+     1. PORTRAIT (800 x 1200)
+     Top-left 220x120 safe zone kept clear of text
+     ──────────────────────────────────────────────── */
+  .mode-portrait .art-full {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center center;
+  }
+  .mode-portrait .scrim-top {
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 310px;
+    background: linear-gradient(
+      180deg,
+      rgba(6, 7, 20, 0.90) 0%,
+      rgba(6, 7, 20, 0.65) 52%,
+      rgba(6, 7, 20, 0.20) 82%,
+      rgba(6, 7, 20, 0) 100%
+    );
+  }
+  .mode-portrait .scrim-bottom {
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 220px;
+    background: linear-gradient(
+      0deg,
+      rgba(6, 7, 20, 0.94) 0%,
+      rgba(6, 7, 20, 0.72) 45%,
+      rgba(6, 7, 20, 0) 100%
+    );
+  }
+  .mode-portrait .header {
+    position: absolute;
+    top: 126px;
+    left: 0;
+    right: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .mode-portrait .title-glow,
+  .mode-portrait .title-fill {
+    font-size: 98px;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+  .mode-portrait .underline {
+    width: 640px;
+    height: 4px;
+    margin-top: 12px;
+  }
+  .mode-portrait .footer {
+    position: absolute;
+    bottom: 40px;
+    left: 36px;
+    right: 36px;
+    text-align: center;
+  }
+  .mode-portrait .tagline {
+    font-size: 27px;
+  }
+
+  /* ────────────────────────────────────────────────
+     2. SQUARE (800 x 800)
+     Crop mage + magic circle + imps; title at bottom;
+     top-left 220x120 safe zone kept clear of text
+     ──────────────────────────────────────────────── */
+  .mode-square .art-crop {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    width: 860px;
+    height: 1290px;
+    transform: translate(-50%, -515px);
+    display: block;
+  }
+  .mode-square .scrim-top {
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 140px;
+    background: linear-gradient(
+      180deg,
+      rgba(8, 7, 24, 0.92) 0%,
+      rgba(8, 7, 24, 0.55) 48%,
+      rgba(8, 7, 24, 0) 100%
+    );
+  }
+  .mode-square .scrim-bottom {
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 270px;
+    background: linear-gradient(
+      0deg,
+      rgba(6, 7, 20, 0.96) 0%,
+      rgba(6, 7, 20, 0.84) 44%,
+      rgba(6, 7, 20, 0.34) 76%,
+      rgba(6, 7, 20, 0) 100%
+    );
+  }
+  .mode-square .bottom-lockup {
+    position: absolute;
+    bottom: 32px;
+    left: 0;
+    right: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .mode-square .title-glow,
+  .mode-square .title-fill {
+    font-size: 92px;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+  .mode-square .underline {
+    width: 600px;
+    height: 4px;
+    margin-top: 10px;
+  }
+  .mode-square .tagline {
+    margin-top: 12px;
+    font-size: 24px;
+  }
+
+  /* ────────────────────────────────────────────────
+     3. LANDSCAPE (1920 x 1080)
+     Blurred darkened bg + feathered 720x1080 key art on right;
+     left vertically-centered lockup below y=160 (avoids 300x160 top-left)
+     ──────────────────────────────────────────────── */
+  .mode-landscape .bg-blur {
+    position: absolute;
+    inset: -60px;
+    width: calc(100% + 120px);
+    height: calc(100% + 120px);
+    object-fit: cover;
+    object-position: center 45%;
+    filter: blur(28px) brightness(0.45) saturate(1.15);
+  }
+  .mode-landscape .bg-shade {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(
+        90deg,
+        rgba(6, 7, 22, 0.80) 0%,
+        rgba(6, 7, 22, 0.62) 40%,
+        rgba(6, 7, 22, 0.22) 62%,
+        rgba(6, 7, 22, 0.35) 100%
+      ),
+      radial-gradient(
+        circle at 74% 58%,
+        rgba(77, 226, 255, 0.14) 0%,
+        rgba(255, 79, 176, 0.08) 38%,
+        transparent 68%
+      );
+  }
+  .mode-landscape .hero-frame {
+    position: absolute;
+    top: 0;
+    right: 90px;
+    width: 760px;
+    height: 1080px;
+    -webkit-mask-image: linear-gradient(
+      90deg,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0.65) 11%,
+      rgba(0, 0, 0, 1) 24%,
+      rgba(0, 0, 0, 1) 82%,
+      rgba(0, 0, 0, 0.65) 93%,
+      rgba(0, 0, 0, 0) 100%
+    );
+    mask-image: linear-gradient(
+      90deg,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0.65) 11%,
+      rgba(0, 0, 0, 1) 24%,
+      rgba(0, 0, 0, 1) 82%,
+      rgba(0, 0, 0, 0.65) 93%,
+      rgba(0, 0, 0, 0) 100%
+    );
+  }
+  .mode-landscape .hero-art {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center center;
+  }
+  .mode-landscape .left-lockup {
+    position: absolute;
+    left: 112px;
+    top: 50%;
+    transform: translateY(-48%);
+    width: 920px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .mode-landscape .title-glow,
+  .mode-landscape .title-fill {
+    font-size: 206px;
+    line-height: 0.91;
+    letter-spacing: 0.025em;
+  }
+  .mode-landscape .underline {
+    width: 780px;
+    height: 5px;
+    margin-top: 18px;
+    background: linear-gradient(
+      90deg,
+      rgba(255, 79, 176, 0.95) 0%,
+      rgba(255, 79, 176, 0.72) 55%,
+      rgba(255, 79, 176, 0) 100%
+    );
+  }
+  .mode-landscape .tagline {
+    margin-top: 28px;
+    font-size: 34px;
+    letter-spacing: 0.025em;
+  }
+  .mode-landscape .chips {
+    margin-top: 32px;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 16px;
+  }
+  .mode-landscape .chip {
+    display: inline-flex;
+    align-items: center;
+    height: 52px;
+    padding: 0 26px;
+    border-radius: 999px;
+    background: rgba(10, 16, 34, 0.76);
+    border: 1.5px solid rgba(77, 226, 255, 0.45);
+    box-shadow:
+      0 4px 18px rgba(4, 6, 18, 0.65),
+      inset 0 0 14px rgba(77, 226, 255, 0.12);
+    color: #D4EAFF;
+    font-size: 19px;
+    font-weight: 800;
+    letter-spacing: 0.09em;
+    white-space: nowrap;
+    text-shadow: 0 0 10px rgba(77, 226, 255, 0.45);
+  }
+</style>
+</head>
+<body>
+  <div id="root" class="canvas"></div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const mode = params.get('mode') || 'landscape';
+    const root = document.getElementById('root');
+    root.classList.add(`mode-${mode}`);
+    const imgSrc = '../assets/cover/cover.jpg';
+
+    function titleBlock(text) {
+      return `
+        <div class="title-wrap">
+          <div class="title-glow" aria-hidden="true">${text}</div>
+          <div class="title-fill">${text}</div>
+        </div>
+        <div class="underline"></div>
+      `;
+    }
+
+    if (mode === 'portrait') {
+      root.innerHTML = `
+        <img class="art-full" src="${imgSrc}" alt="" />
+        <div class="scrim-top"></div>
+        <div class="scrim-bottom"></div>
+        <div class="header">
+          ${titleBlock('NEON SWARM')}
+        </div>
+        <div class="footer">
+          <div class="tagline">One mage. A sea of monsters. One life.</div>
+        </div>
+      `;
+    } else if (mode === 'square') {
+      root.innerHTML = `
+        <img class="art-crop" src="${imgSrc}" alt="" />
+        <div class="scrim-top"></div>
+        <div class="scrim-bottom"></div>
+        <div class="bottom-lockup">
+          ${titleBlock('NEON SWARM')}
+          <div class="tagline">One mage. A sea of monsters. One life.</div>
+        </div>
+      `;
+    } else {
+      root.innerHTML = `
+        <img class="bg-blur" src="${imgSrc}" alt="" />
+        <div class="bg-shade"></div>
+        <div class="hero-frame">
+          <img class="hero-art" src="${imgSrc}" alt="" />
+        </div>
+        <div class="left-lockup">
+          ${titleBlock('NEON\nSWARM')}
+          <div class="tagline">One mage. A sea of monsters. One life.</div>
+          <div class="chips">
+            <span class="chip">AUTO-ATTACK</span>
+            <span class="chip">ONE-THUMB CONTROLS</span>
+            <span class="chip">5-MIN RUNS</span>
+          </div>
+        </div>
+      `;
+    }
+  </script>
+</body>
+</html>
