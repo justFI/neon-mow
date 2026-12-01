@@ -36,6 +36,18 @@ for (const [name, tags] of Object.entries(portals)) {
   const html = outHtml.replace('<body>', () => `<body>\n${tags}`);
   fs.writeFileSync(`${dir}/index.html`, html);
   console.log(`✓ 海外门户包 ${dir}/index.html  ${(html.length / 1024).toFixed(0)} KB`);
+
+  const zipPath = `web-dist/霓虹割草_${name}.zip`;
+  try {
+    execSync(`cd "${dir}" && zip -q -r "../霓虹割草_${name}.zip" index.html`, { stdio: 'inherit' });
+  } catch {
+    execSync(
+      `python3 -c "import zipfile; z=zipfile.ZipFile('${zipPath}','w',zipfile.ZIP_DEFLATED); z.write('${dir}/index.html','index.html'); z.close()"`,
+      { stdio: 'inherit' }
+    );
+  }
+  const zkb = (fs.statSync(zipPath).size / 1024).toFixed(0);
+  console.log(`✓ 门户压缩包 ${zipPath}  ${zkb} KB`);
 }
 
 // 2) 抖音小游戏包

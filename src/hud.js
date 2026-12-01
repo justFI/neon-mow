@@ -863,6 +863,32 @@ export class HUD {
     // 魔力闪现（Dash）冷却按钮（静音键上方）
     this._drawDashButton(game, mx, my, mw);
 
+    // 开局直进战斗时的轻量操作指引（玩家一动即消失）
+    if (game.state === 'playing' && !game.movedOnce && game.time < 9) {
+      const fade = game.time > 7.5 ? clamp((9 - game.time) / 1.5, 0, 1) : 1;
+      const pulse = 0.78 + 0.22 * Math.sin((game.tick || 0) * 4.5);
+      const hintStr = Platform.isTouch
+        ? t('拖动屏幕移动 · 自动攻击')
+        : t('WASD / 拖动移动 · 空格闪现 · 自动攻击');
+      const fsz = Math.round(clamp(H * 0.025, 13, 22));
+      ctx.save();
+      ctx.globalAlpha = fade * pulse;
+      ctx.font = `700 ${fsz}px ${FONT}`;
+      const tw = ctx.measureText(hintStr).width;
+      const pw = tw + 36 * k;
+      const ph = fsz + 20 * k;
+      const px = (W - pw) * 0.5;
+      const py = H - ph - 28 * k;
+      rr(ctx, px, py, pw, ph, ph * 0.5);
+      ctx.fillStyle = 'rgba(8, 15, 28, 0.82)';
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = C.cyan;
+      ctx.stroke();
+      glowText(ctx, hintStr, W * 0.5, py + ph * 0.5, `700 ${fsz}px ${FONT}`, C.cyan, 'center', 8);
+      ctx.restore();
+    }
+
     this.drawToasts();
   }
 
@@ -2067,7 +2093,10 @@ export class HUD {
       }
       by += bh * 0.85 + gap;
     }
-    this.button(bx, by, bw, land ? clamp(H * 0.10, 28, 50) : 56, '分享战绩', 'rgba(255,210,74,0.8)', 'share', false, true);
+    const shH = land ? clamp(H * 0.10, 28, 50) : 56;
+    const halfW = (bw - 10) * 0.5;
+    this.button(bx, by, halfW, shH, `${t('强化商店')} (${game.meta.cores})`, 'rgba(185,140,255,0.9)', 'shop', false, true);
+    this.button(bx + halfW + 10, by, halfW, shH, '分享战绩', 'rgba(255,210,74,0.8)', 'share', false, true);
 
     if (!win && game.reviveLeft <= 0) {
       glowText(ctx, '（本局复活机会已用完）', land ? W * 0.72 : W / 2, H * 0.965, `500 ${clamp(H * 0.020, 10, 16)}px ${FONT}`, C.dim);

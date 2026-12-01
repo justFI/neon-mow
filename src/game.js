@@ -242,7 +242,12 @@ export class Game {
       window.addEventListener('keydown', (e) => {
         const k = e.key.toLowerCase();
         this.keys[k] = true;
-        if (e.key === ' ') e.preventDefault();
+        if (this.state === 'playing') {
+          this.audio.resume();
+          if (e.key === ' ' || e.key.startsWith('Arrow')) e.preventDefault();
+        } else if (e.key === ' ') {
+          e.preventDefault();
+        }
         if ((e.key === ' ' || k === 'shift') && !e.repeat && this.state === 'playing') {
           this._doDash();
         }
@@ -256,13 +261,13 @@ export class Game {
     if (this.state === 'ready') {
       const t = this.hud.hitTest(x, y);
       if (t === 'start') this._startRun();
-      else if (t === 'shop') { this.audio.play('click'); this.state = 'shop'; this.hud.dirty = true; }
+      else if (t === 'shop') { this.audio.play('click'); this._shopReturn = 'ready'; this.state = 'shop'; this.hud.dirty = true; }
       else if (t && t.startsWith('claim')) this._claimDaily(parseInt(t.slice(5), 10));
       return;
     }
     if (this.state === 'shop') {
       const t = this.hud.hitTest(x, y);
-      if (t === 'back') { this.audio.play('click'); this.state = 'ready'; this.hud.dirty = true; }
+      if (t === 'back') { this.audio.play('click'); this.state = this._shopReturn || 'ready'; this.hud.dirty = true; }
       else if (t && t.startsWith('buy')) this._buyUpgrade(UP_ORDER[parseInt(t.slice(3), 10)]);
       return;
     }
@@ -280,6 +285,7 @@ export class Game {
       const t = this.hud.hitTest(x, y);
       if (!t) return;
       if (t === 'restart') { this.audio.play('click'); this._startRun(); }
+      else if (t === 'shop') { this.audio.play('click'); this._shopReturn = this.state; this.state = 'shop'; this.hud.dirty = true; }
       else if (t === 'revive') this._tryRevive();
       else if (t === 'double') this._tryDouble();
       else if (t === 'share') { this.audio.play('click'); Platform.share(this.stats.kills); }
@@ -298,7 +304,7 @@ export class Game {
         this._doDash();
         return;
       }
-      if (x < Platform.w * 0.62) {
+      if (x < Platform.w * 0.82) {
         this.joy.active = true;
         this.joy.bx = x;
         this.joy.by = y;
@@ -331,12 +337,13 @@ export class Game {
         ix = (dx / d) * k;
         iz = (dy / d) * k;
       }
-    } else if (!Platform.isTouch) {
+    } else if (!Platform.isMini) {
       if (this.keys['a'] || this.keys['arrowleft']) ix -= 1;
       if (this.keys['d'] || this.keys['arrowright']) ix += 1;
       if (this.keys['w'] || this.keys['arrowup']) iz -= 1;
       if (this.keys['s'] || this.keys['arrowdown']) iz += 1;
     }
+    if (ix !== 0 || iz !== 0) this.movedOnce = true;
     return { ix, iz };
   }
 
@@ -390,6 +397,7 @@ export class Game {
     this._lastIntensity = 0;
     this.audio.startBGM();
     this.joy.active = false;
+    this.movedOnce = false;
     this.hud.dirty = true;
     this.hud.toast('自动攻击已开启');
   }

@@ -28,7 +28,10 @@ const DICT = {
   '封面 · Meshy AI · CC BY 4.0': 'Key art: Meshy AI · CC BY 4.0',
   '◆ 最佳 ': '◆ Best ',
   '强化 · 晶核 ': 'Upgrades · Cores ',
+  '强化商店': 'Upgrades',
   '自动攻击已开启': 'Auto-attack enabled',
+  '拖动屏幕移动 · 自动攻击': 'Drag to Move · Auto-Attack',
+  'WASD / 拖动移动 · 空格闪现 · 自动攻击': 'WASD / Drag to Move · Space Dash · Auto-Attack',
   // 战斗 HUD
   '连击': 'COMBO',
   '暴 走   ×2': 'FRENZY ×2',

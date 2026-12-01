@@ -40,12 +40,15 @@ async function boot() {
     try { document.title = t('霓虹割草'); } catch (e) {}
     const hint = document.getElementById('hint');
     if (hint) hint.remove();
-    // QA/自动化钩子：仅当 URL 显式带 nm_autostart=1 时自动开局（真实玩家不带此参数）
+    // 开局直接进入游戏画面，让玩家立即开始操作（仅 ?nm_ready=1 时停留在封面）
     try {
-      if (new URLSearchParams(window.location.search).get('nm_autostart') === '1') {
-        setTimeout(() => game._startRun(), 300);
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('nm_ready') !== '1') {
+        game._startRun();
       }
-    } catch (e) {}
+    } catch (e) {
+      game._startRun();
+    }
     let rt = 0;
     window.addEventListener('resize', () => {
       clearTimeout(rt);

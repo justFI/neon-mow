@@ -7,11 +7,13 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const root = '/Users/yangyaohui/Doubao/chats/2026-11-20/new-chat/neon-mow';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const htmlUrl = 'file://' + encodeURI(path.join(root, 'web-dist/crazygames/index.html'));
 const outDir = path.join(root, 'web-dist/submission/videos');
-const ffmpegBin = '/opt/homebrew/bin/ffmpeg';
-const ffprobeBin = '/opt/homebrew/bin/ffprobe';
+const ffmpegBin = process.env.FFMPEG_BIN || (fs.existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : 'ffmpeg');
+const ffprobeBin = process.env.FFPROBE_BIN || (fs.existsSync('/opt/homebrew/bin/ffprobe') ? '/opt/homebrew/bin/ffprobe' : 'ffprobe');
 
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -38,6 +40,13 @@ const JOBS = [
   },
 ];
 
+const onlyArg = process.argv[2];
+const ACTIVE_JOBS = onlyArg ? JOBS.filter((j) => j.name === onlyArg) : JOBS;
+if (!ACTIVE_JOBS.length) {
+  console.error(`Unknown job "${onlyArg}". Expected: landscape | portrait`);
+  process.exit(1);
+}
+
 const browser = await chromium.launch({
   channel: 'chrome',
   headless: true,
@@ -46,7 +55,7 @@ const browser = await chromium.launch({
 
 const errs = [];
 
-for (const job of JOBS) {
+for (const job of ACTIVE_JOBS) {
   console.log(`\n=== Recording ${job.name} (${job.width}x${job.height}) ===`);
   fs.rmSync(job.tmpDir, { recursive: true, force: true });
   fs.mkdirSync(job.tmpDir, { recursive: true });
@@ -180,6 +189,7 @@ for (const job of JOBS) {
 
     const setupSeg1 = () => {
       g._startRun();
+      g.movedOnce = true;
       g.hud.toasts.length = 0;
       g.time = 46;
       g.timeLeft = 254;
