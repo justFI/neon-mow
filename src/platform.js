@@ -69,6 +69,7 @@ export const Platform = {
   },
 
   _downActive: false,
+  _userActivated: false,
 
   onDown(cb) { this._down = cb; },
   onMove(cb) { this._move = cb; },
@@ -81,7 +82,7 @@ export const Platform = {
   },
 
   _emitXY(type, x, y, id) {
-    if (type === 'down') this._downActive = true;
+    if (type === 'down') { this._downActive = true; this._userActivated = true; }
     if (type === 'up') this._downActive = false;
     const cb = type === 'down' ? this._down : type === 'move' ? this._move : this._up;
     if (cb) cb(x, y, id);
@@ -175,7 +176,8 @@ export const Platform = {
     if (hasTT) {
       try { tt.vibrateShort({ type: strong ? 'heavy' : 'light' }); } catch (e) { /* 静默 */ }
     } else if (navigator.vibrate) {
-      navigator.vibrate(ms);
+      if (navigator.userActivation ? !navigator.userActivation.hasBeenActive : !this._userActivated) return;
+      try { navigator.vibrate(ms); } catch (e) { /* 静默 */ }
     }
   },
 

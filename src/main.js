@@ -44,10 +44,10 @@ async function boot() {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('nm_ready') !== '1') {
-        game._startRun();
+        game._startRun(true);
       }
     } catch (e) {
-      game._startRun();
+      game._startRun(true);
     }
     let rt = 0;
     window.addEventListener('resize', () => {

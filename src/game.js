@@ -348,8 +348,8 @@ export class Game {
   }
 
   // ---------------- 流程 --------------
-  _startRun() {
-    this.audio.resume();
+  _startRun(autoBoot = false) {
+    if (!autoBoot) this.audio.resume();
     this.player.reset();
     this.xpMul = this.meta.applyToPlayer(this.player);
     this.runBosses = 0;
@@ -1356,18 +1356,20 @@ export class Game {
     const loop = (t) => {
       this._raf = requestAnimationFrame(loop);
       if (!this._last) this._last = t;
-      let dt = (t - this._last) / 1000;
+      const rawDt = Math.max(0, (t - this._last) / 1000);
       this._last = t;
-      if (dt > 0.06) dt = 0.06;
-      if (dt < 0) dt = 0;
-      frames++;
-      ft += dt;
-      if (ft >= 0.5) {
-        this._fps = Math.round(frames / ft); frames = 0; ft = 0;
-        // 低端机保护：持续低于 16fps 达 5 秒则关闭泛光回退直渲
-        if (this.post && this.post.enabled && this.state === 'playing') {
-          this._lowFpsT = this._fps < 16 ? (this._lowFpsT || 0) + 0.5 : 0;
-          if (this._lowFpsT >= 5) { this.post.enabled = false; this.hud.toast('已自动切换流畅画质'); }
+      const dt = rawDt > 0.06 ? 0.06 : rawDt;
+      if (rawDt < 1.0) {
+        frames++;
+        ft += rawDt;
+        if (ft >= 0.5) {
+          this._fps = Math.round(frames / ft);
+          // 低端机保护：持续低于 16fps 达 5 秒则关闭泛光回退直渲
+          if (this.post && this.post.enabled && this.state === 'playing') {
+            this._lowFpsT = this._fps < 16 ? (this._lowFpsT || 0) + ft : 0;
+            if (this._lowFpsT >= 5) { this.post.enabled = false; this.hud.toast('已自动切换流畅画质'); }
+          }
+          frames = 0; ft = 0;
         }
       }
       this.update(dt);

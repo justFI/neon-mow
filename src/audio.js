@@ -340,28 +340,84 @@ export class Audio {
       this.duckNode.connect(this.master);
       this.layers = makeLayers(this.ctx, this.bgmBus, bgmLayerTargets('calm', 0));
       this.noiseBuf = makeNoise(this.ctx);
+      this.ctx.onstatechange = () => {
+        if (!this.ctx) return;
+        if (this.ctx.state === 'running') this._onRunning();
+        else this._pauseBgmTimer();
+      };
     } catch (e) { this.ctx = null; }
+    // 浏览器自动播放策略：开局直进战斗时 AudioContext 处于 suspended，
+    // 挂起期间不创建音频节点，等首次真实用户交互再解锁并拉起 BGM。
+    try {
+      const unlock = () => {
+        if (this._adHold || !this.ctx) return;
+        if (this.ctx.state === 'running') { this._cleanupUnlock(); return; }
+        this.resume();
+      };
+      this._cleanupUnlock = () => {
+        try {
+          window.removeEventListener('pointerdown', unlock, true);
+          window.removeEventListener('touchstart', unlock, true);
+          window.removeEventListener('keydown', unlock, true);
+        } catch (e) { /* 静默 */ }
+        this._cleanupUnlock = null;
+      };
+      if (this.ctx && this.ctx.state !== 'running') {
+        window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
+        window.addEventListener('touchstart', unlock, { capture: true, passive: true });
+        window.addEventListener('keydown', unlock, { capture: true, passive: true });
+      }
+    } catch (e) { /* 静默 */ }
     // 海外门户广告期间必须静音：webads.js 发 'nm-ad-start' / 'nm-ad-end'，这里挂起/恢复 AudioContext
     try {
       window.addEventListener('nm-ad-start', () => {
         this._adHold = true;
+        this._pauseBgmTimer();
         if (this.ctx && this.ctx.state === 'running') this.ctx.suspend();
       });
       window.addEventListener('nm-ad-end', () => {
         this._adHold = false;
-        if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+        if (this.ctx && this.ctx.state === 'suspended') {
+          const p = this.ctx.resume();
+          if (p && p.then) p.then(() => this._onRunning()).catch(() => {});
+        } else {
+          this._onRunning();
+        }
       });
     } catch (e) { /* 静默 */ }
   }
 
+  _onRunning() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (this._cleanupUnlock) this._cleanupUnlock();
+    this._applyMix(0.05);
+    if (this.bgmOn) this._startBgmTimer();
+  }
+
+  _startBgmTimer() {
+    if (!this.ctx || !this.bgmOn || this.bgmTimer || this.ctx.state !== 'running') return;
+    this.bgmNext = this.ctx.currentTime + 0.08;
+    this.bgmTimer = setInterval(() => this._bgmPump(), 25);
+    this._bgmPump();
+  }
+
+  _pauseBgmTimer() {
+    if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; }
+  }
+
   resume() {
-    if (this._adHold) return; // 广告播放中不要被点击恢复
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+    if (this._adHold || !this.ctx) return; // 广告播放中不要被点击恢复
+    if (this.ctx.state === 'suspended') {
+      const p = this.ctx.resume();
+      if (p && p.then) p.then(() => this._onRunning()).catch(() => {});
+    } else if (this.ctx.state === 'running') {
+      this._onRunning();
+    }
   }
 
   _can(name, gap) {
     const t = nowMs();
-    if (this.last[name] && t - this.last[name] < gap) return false;
+    if (this.last[name] && t - this.last[name] < gap * 1000) return false;
     this.last[name] = t;
     return true;
   }
@@ -369,7 +425,7 @@ export class Audio {
   play(name) {
     if (this.muted) return;
     if (Platform.isMini) { this._miniPlay(name); return; }
-    if (!this.ctx) return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
     const gap = MIN_GAP[name];
     if (gap && !this._can(name, gap)) return;
     synthSfx(name, this.ctx, this.master, this.ctx.currentTime, this.noiseBuf);
@@ -381,14 +437,12 @@ export class Audio {
     if (!this.ctx || this.bgmOn) return;
     this.bgmOn = true;
     this.bgmStep = 0;
-    this.bgmNext = this.ctx.currentTime + 0.08;
-    this.bgmTimer = setInterval(() => this._bgmPump(), 25);
-    this._bgmPump();
+    if (this.ctx.state === 'running') this._startBgmTimer();
   }
 
   stopBGM() {
     if (Platform.isMini) { this._miniStopBgm(); return; }
-    if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; }
+    this._pauseBgmTimer();
     this.bgmOn = false;
   }
 
@@ -416,7 +470,7 @@ export class Audio {
       this._duckT = setTimeout(() => { this.duckF = 1; }, sec * 1000);
       return;
     }
-    if (!this.ctx || !this.duckNode) return;
+    if (!this.ctx || !this.duckNode || this.ctx.state !== 'running') return;
     const g = this.duckNode.gain;
     const now = this.ctx.currentTime;
     g.cancelScheduledValues(now);
@@ -433,7 +487,7 @@ export class Audio {
 
   // ---------- 浏览器 BGM 内部 ----------
   _applyMix(tc) {
-    if (!this.layers || !this.ctx) return;
+    if (!this.layers || !this.ctx || this.ctx.state !== 'running') return;
     const t = bgmLayerTargets(this.mood, this.intensity);
     const now = this.ctx.currentTime;
     for (const k of LAYERS) {
@@ -446,7 +500,7 @@ export class Audio {
 
   _bgmPump() {
     const ctx = this.ctx;
-    if (!ctx || !this.layers) return;
+    if (!ctx || !this.layers || ctx.state !== 'running') return;
     const now = ctx.currentTime;
     if (this.muted) { this.bgmNext = now + 0.08; return; }
     if (this.bgmNext < now) this.bgmNext = now + 0.03;

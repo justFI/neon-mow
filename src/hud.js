@@ -518,8 +518,8 @@ export class HUD {
     this._vg = null;
     this._proj = new THREE.Vector3();
     this._coverImg = null;
+    this._coverLoading = false;
     this._coverKeys = {};
-    this._loadCover();
   }
 
   _calcScale() {
@@ -533,8 +533,10 @@ export class HUD {
     drawIcon(ctx, id, cx, cy, r, color);
   }
 
-  /** 开始页封面：浏览器走内联 dataURL，小游戏走包内 jpg */
+  /** 开始页封面：浏览器走内联 dataURL，小游戏走包内 jpg（仅在进入封面时按需解码） */
   _loadCover() {
+    if (this._coverLoading || this._coverImg) return;
+    this._coverLoading = true;
     try {
       const img = Platform.isMini ? tt.createImage() : new Image();
       img.onload = () => { this._coverImg = img; this._coverKeys = {}; this.dirty = true; };
@@ -547,6 +549,7 @@ export class HUD {
 
   /** 预缩放封面到指定尺寸（cover-fit，焦点略偏下），按尺寸缓存 */
   _coverCanvasFor(w, h, id) {
+    if (!this._coverImg && !this._coverLoading) this._loadCover();
     const img = this._coverImg;
     if (!img) return null;
     const sc = this.scale || 1;
@@ -603,7 +606,6 @@ export class HUD {
   pop(v = 1) {
     this.comboAnim = Math.min(1, this.comboAnim + 0.55 * v);
     this.killPop = 1;
-    this.dirty = true;
   }
 
   hitTest(sx, sy) {
@@ -622,16 +624,18 @@ export class HUD {
       this.lastState = this.game.state;
       this.dirty = true;
     }
-    if (this.comboAnim > 0) { this.comboAnim -= dt * 3; this.dirty = true; }
-    if (this.comboAnim < 0) this.comboAnim = 0;
-    if (this.killPop > 0) { this.killPop -= dt * 4; this.dirty = true; }
-    if (this.killPop < 0) this.killPop = 0;
+    if (this.comboAnim > 0) this.comboAnim = Math.max(0, this.comboAnim - dt * 3);
+    if (this.killPop > 0) this.killPop = Math.max(0, this.killPop - dt * 4);
+    let toastActive = false;
     if (this.toasts.length) {
+      const prevLen = this.toasts.length;
       for (const to of this.toasts) to.life -= dt;
       this.toasts = this.toasts.filter((to) => to.life > 0);
-      this.dirty = true;
+      toastActive = true;
+      if (this.toasts.length !== prevLen) this.dirty = true;
     }
-    if (this.acc >= 1 / 20 || this.dirty) {
+    const periodic = game.state === 'playing' || game.state === 'dying' || game.state === 'ready' || toastActive;
+    if (this.dirty || (periodic && this.acc >= 1 / 20)) {
       this.acc = 0;
       this.dirty = false;
       this.paint(game);
