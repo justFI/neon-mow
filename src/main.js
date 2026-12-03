@@ -5,6 +5,7 @@ import { t } from './i18n.js';
 
 // 先加载 three.js 预渲染的立绘素材，再创建游戏
 async function boot() {
+  if (!Platform.isMini) Platform.loadingStart();
   await loadSprites();
   const game = new Game();
   game.start();
@@ -13,7 +14,7 @@ async function boot() {
   if (Platform.isMini) {
     console.log('[NM] boot', Platform.w, Platform.h, Platform.dpr, Platform.canvas && Platform.canvas.width);
     try {
-      console.log('[NM] post', JSON.stringify(game.post.diag), 'exposure=' + game.post.exposure);
+      if (game.post) console.log('[NM] post', JSON.stringify(game.post.diag), 'exposure=' + game.post.exposure);
     } catch (e) { /* 静默 */ }
 
     // 调试模式：本地存储 nm_autocard=1 时自动选卡，方便连续观察战斗画面
@@ -40,6 +41,7 @@ async function boot() {
     try { document.title = t('霓虹割草'); } catch (e) {}
     const hint = document.getElementById('hint');
     if (hint) hint.remove();
+    Platform.loadingFinished();
     // 开局直接进入游戏画面，让玩家立即开始操作（仅 ?nm_ready=1 时停留在封面）
     try {
       const params = new URLSearchParams(window.location.search);

@@ -134,6 +134,53 @@ export class Meta {
     return this.s.daily;
   }
 
+  /** 可立即购买的永久强化数量（用于结算页高亮引导） */
+  affordableCount() {
+    let n = 0;
+    for (const k of UP_KEYS) {
+      const c = this.cost(k);
+      if (c !== null && this.s.cores >= c) n++;
+    }
+    return n;
+  }
+
+  /** 当前可领取奖励的每日任务数量 */
+  claimableDailyCount() {
+    this.ensureDaily();
+    let n = 0;
+    for (const tk of this.s.daily.tasks) {
+      if (tk.done && !tk.claimed) n++;
+    }
+    return n;
+  }
+
+  /** 合并云端存档（仅向高进度合并，避免覆盖本地已产生的进度） */
+  mergeCloud(raw) {
+    if (!raw || typeof raw !== 'object') return false;
+    const c = normalize(raw);
+    let changed = false;
+    if (c.cores > this.s.cores) { this.s.cores = c.cores; changed = true; }
+    if (c.totalRuns > this.s.totalRuns) { this.s.totalRuns = c.totalRuns; changed = true; }
+    for (const k of UP_KEYS) {
+      if ((c.up[k] || 0) > (this.s.up[k] || 0)) {
+        this.s.up[k] = c.up[k];
+        changed = true;
+      }
+    }
+    const today = localDate();
+    if (c.daily && c.daily.date === today && this.s.daily.date === today) {
+      for (const tk of this.s.daily.tasks) {
+        const ct = c.daily.tasks.find((x) => x.id === tk.id);
+        if (!ct) continue;
+        if (ct.prog > tk.prog) { tk.prog = ct.prog; changed = true; }
+        if (ct.done && !tk.done) { tk.done = true; changed = true; }
+        if (ct.claimed && !tk.claimed) { tk.claimed = true; changed = true; }
+      }
+    }
+    if (changed) this.save();
+    return changed;
+  }
+
   /** 领取已完成的每日任务奖励。返回获得的晶核（0 表示不可领） */
   claimDaily(i) {
     const tk = this.s.daily.tasks[i];

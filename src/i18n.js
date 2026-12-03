@@ -185,6 +185,12 @@ const DICT = {
   '累计击杀': 'Total kills',
   '击败 BOSS': 'Defeat BOSS',
   '达到等级': 'Reach level',
+  // 无尽模式 & 结算引导
+  '继续无尽模式': 'Continue Endless',
+  '无尽模式': 'ENDLESS',
+  '无尽模式开启 · 怪海升级！': 'Endless Mode · Swarm intensifies!',
+  '恶魔领主 · 无尽': 'Demon Lord · Endless',
+  '可升级': 'Upgrade!',
 };
 
 export const I18N = {

@@ -34,15 +34,17 @@ export const Platform = {
       tt.onTouchCancel((e) => this._emit('up', e));
     } else {
       this.canvas = document.getElementById('game');
-      this.w = this.canvas.clientWidth || window.innerWidth;
-      this.h = this.canvas.clientHeight || window.innerHeight;
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.w = this.canvas.clientWidth || window.innerWidth || 1;
+      this.h = this.canvas.clientHeight || window.innerHeight || 1;
       this.isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+      this.dpr = Math.min(window.devicePixelRatio || 1, this.isTouch ? 1.5 : 2);
       WebAds.init(); // 海外门户 SDK 初始化（异步、失败降级）
 
       const rel = (e) => {
         const r = this.canvas.getBoundingClientRect();
-        return { x: (e.clientX - r.left) * (this.w / r.width), y: (e.clientY - r.top) * (this.h / r.height) };
+        const rw = r.width || this.w || 1;
+        const rh = r.height || this.h || 1;
+        return { x: (e.clientX - r.left) * (this.w / rw), y: (e.clientY - r.top) * (this.h / rh) };
       };
       const down = (e) => {
         e.preventDefault();
@@ -147,9 +149,12 @@ export const Platform = {
     return new Promise((resolve) => setTimeout(() => resolve(true), 2200));
   },
 
+  loadingStart() { if (!hasTT) WebAds.loadingStart(); },
+  loadingFinished() { if (!hasTT) WebAds.loadingFinished(); },
   gameplayStart() { WebAds.gameplayStart(); },
   gameplayStop() { WebAds.gameplayStop(); },
   commercialBreak() { return WebAds.commercialBreak(); },
+  onCloudReady(cb) { if (!hasTT) WebAds.onReady(cb); },
 
   setAdUnitId(id) { this._adUnitId = id; },
 
@@ -196,15 +201,29 @@ export const Platform = {
         return v ? JSON.parse(v) : null;
       }
       const raw = localStorage.getItem(key);
-      return raw ? JSON.parse(raw) : null;
+      if (raw) return JSON.parse(raw);
+      const cloud = WebAds.getData(key);
+      return cloud ? JSON.parse(cloud) : null;
+    } catch (e) { return null; }
+  },
+
+  loadCloudSave(key) {
+    if (hasTT) return null;
+    try {
+      const cloud = WebAds.getData(key);
+      return cloud ? JSON.parse(cloud) : null;
     } catch (e) { return null; }
   },
 
   save(key, obj) {
     try {
       const s = JSON.stringify(obj);
-      if (hasTT) tt.setStorageSync(key, s);
-      else localStorage.setItem(key, s);
+      if (hasTT) {
+        tt.setStorageSync(key, s);
+      } else {
+        try { localStorage.setItem(key, s); } catch (e) {}
+        WebAds.setData(key, s);
+      }
     } catch (e) { /* 静默 */ }
   },
 };

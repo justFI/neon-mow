@@ -12,7 +12,7 @@ import { getTex } from './sprites.js';
 import { Hazards } from './hazards.js';
 import { createPostFX } from './postfx.js';
 import { Scenery } from './scenery.js';
-import { Meta } from './meta.js';
+import { Meta, META_KEY } from './meta.js';
 import {
   CAMERA, RUN, PLAYER, DIRECTOR, LEVEL, ADS, SHARE, BOSS, THEMES,
   ENEMY_TYPES, WEAPON_INFO, PASSIVES, POWERUPS, DASH,
@@ -32,11 +32,12 @@ export class Game {
     Platform.setAdUnitId(ADS.rewardedUnitId);
     Platform.setShareCfg(SHARE);
 
+    const mobileWeb = !Platform.isMini && Platform.isTouch;
     this.renderer = new THREE.WebGLRenderer({
       canvas: Platform.canvas,
-      antialias: true,
+      antialias: !mobileWeb,
       alpha: false,
-      powerPreference: 'high-performance',
+      powerPreference: mobileWeb ? 'default' : 'high-performance',
       stencil: false,
     });
     this.renderer.setPixelRatio(Platform.dpr);
@@ -44,23 +45,43 @@ export class Game {
     this.renderer.autoClear = false;
     this.renderer.setClearColor(0x0e1a13, 1);
 
+    this._ctxLost = false;
+    if (!Platform.isMini && Platform.canvas && Platform.canvas.addEventListener) {
+      Platform.canvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        this._ctxLost = true;
+      }, false);
+      Platform.canvas.addEventListener('webglcontextrestored', () => {
+        this._ctxLost = false;
+        if (this.hud) this.hud.dirty = true;
+      }, false);
+    }
+
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0e1a13);
     this.scene.fog = new THREE.FogExp2(0x16241c, 0.028);
 
-    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, Platform.w / Platform.h, 0.1, 260);
+    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, Platform.w / Math.max(1, Platform.h), 0.1, 260);
     this.camera.position.set(0, CAMERA.height, CAMERA.back);
     this.camera.lookAt(0, 0, 0);
 
     this._buildWorld();
 
     // 泛光后期：只让技能/特效发光，卡通立绘不参与（threshold 调高）
-    this.post = createPostFX(
-      this.renderer, this.scene, this.camera, Platform.w, Platform.h, Platform.dpr,
-      Platform.isMini
-        ? { exposure: 1.1, strength: 0.75, threshold: 0.72, radius: 0.5 }
-        : { exposure: 1.05, strength: 0.6, threshold: 0.72, radius: 0.5 }
-    );
+    // 移动端 Web 默认直渲（跳过多通道浮点 FBO，避免低端机首分钟卡顿/WebGL 崩溃）
+    this.post = null;
+    if (!mobileWeb) {
+      try {
+        this.post = createPostFX(
+          this.renderer, this.scene, this.camera, Platform.w, Platform.h, Platform.dpr,
+          Platform.isMini
+            ? { exposure: 1.1, strength: 0.75, threshold: 0.72, radius: 0.5 }
+            : { exposure: 1.05, strength: 0.6, threshold: 0.72, radius: 0.5 }
+        );
+      } catch (e) {
+        this.post = null;
+      }
+    }
     this.scenery = new Scenery(this.scene);
 
     this.audio = new Audio();
@@ -77,6 +98,9 @@ export class Game {
     this.state = 'ready';
     this.time = 0;
     this.timeLeft = RUN.duration;
+    this.endless = false;
+    this.nextEndlessBoss = 0;
+    this.endlessBossCount = 0;
     this.level = 1;
     this.xp = 0;
     this.xpNeed = LEVEL.xpNeed(1);
@@ -104,6 +128,23 @@ export class Game {
     this.runSnap = null; this.runDoubledAmt = 0;
     this.runAward = null;
     this.runDoubled = false;
+
+    // 异步合并 CrazyGames 云存档（避免浏览器清本地缓存导致隔天丢档）
+    Platform.onCloudReady(() => {
+      const cMeta = Platform.loadCloudSave(META_KEY);
+      const changed = cMeta && this.meta.mergeCloud(cMeta);
+      const cBest = Platform.loadCloudSave(SAVE_KEY);
+      if (cBest && typeof cBest === 'object') {
+        const b = this.best || { time: 0, kills: 0 };
+        const nt = Math.max(b.time || 0, +cBest.time || 0);
+        const nk = Math.max(b.kills || 0, +cBest.kills || 0);
+        if (nt !== b.time || nk !== b.kills) {
+          this.best = { time: nt, kills: nk };
+          Platform.save(SAVE_KEY, this.best);
+        }
+      }
+      if (changed && this.hud) this.hud.dirty = true;
+    });
 
     this.joy = { visible: Platform.isTouch, active: false, id: null, bx: 0, by: 0, px: 0, py: 0 };
     this.keys = {};
@@ -268,7 +309,9 @@ export class Game {
     if (this.state === 'shop') {
       const t = this.hud.hitTest(x, y);
       if (t === 'back') { this.audio.play('click'); this.state = this._shopReturn || 'ready'; this.hud.dirty = true; }
+      else if (t === 'restart') { this.audio.play('click'); this._startRun(); }
       else if (t && t.startsWith('buy')) this._buyUpgrade(UP_ORDER[parseInt(t.slice(3), 10)]);
+      else if (t && t.startsWith('claim')) this._claimDaily(parseInt(t.slice(5), 10));
       return;
     }
     if (this.state === 'levelup') {
@@ -285,7 +328,9 @@ export class Game {
       const t = this.hud.hitTest(x, y);
       if (!t) return;
       if (t === 'restart') { this.audio.play('click'); this._startRun(); }
+      else if (t === 'endless' && this.state === 'win') { this.audio.play('click'); this._continueEndless(); }
       else if (t === 'shop') { this.audio.play('click'); this._shopReturn = this.state; this.state = 'shop'; this.hud.dirty = true; }
+      else if (t && t.startsWith('claim')) this._claimDaily(parseInt(t.slice(5), 10));
       else if (t === 'revive') this._tryRevive();
       else if (t === 'double') this._tryDouble();
       else if (t === 'share') { this.audio.play('click'); Platform.share(this.stats.kills); }
@@ -372,6 +417,9 @@ export class Game {
     this.xpNeed = LEVEL.xpNeed(1);
     this.time = 0;
     this.timeLeft = RUN.duration;
+    this.endless = false;
+    this.nextEndlessBoss = 0;
+    this.endlessBossCount = 0;
     this.stats = { kills: 0, spawned: 0, combo: 0, maxCombo: 0, comboTime: 0, time: 0 };
     this.frenzy = 0;
     this.hitFlash = 0;
@@ -719,11 +767,15 @@ export class Game {
   _director(dt) {
     this.time += dt;
     this.stats.time = this.time;
-    this.timeLeft = RUN.duration - this.time;
-    if (this.timeLeft <= 0) {
+    if (this.endless) {
       this.timeLeft = 0;
-      this._win();
-      return;
+    } else {
+      this.timeLeft = RUN.duration - this.time;
+      if (this.timeLeft <= 0) {
+        this.timeLeft = 0;
+        this._win();
+        return;
+      }
     }
 
     // 暴走
@@ -802,10 +854,19 @@ export class Game {
       this.hud.dirty = true;
     }
 
-    // BOSS 关卡：到点登场
+    // BOSS 关卡：到点登场；无尽模式下每 65 秒追加一名强化 BOSS
     if (this.bossIdx < BOSS.waves.length && this.time >= BOSS.waves[this.bossIdx].at) {
       this._spawnBoss(BOSS.waves[this.bossIdx]);
       this.bossIdx++;
+    } else if (this.endless && !this.boss && this.time >= this.nextEndlessBoss) {
+      this.endlessBossCount++;
+      this.nextEndlessBoss = this.time + 65;
+      this._spawnBoss({
+        name: '恶魔领主 · 无尽',
+        hpMul: 5.5 + this.endlessBossCount * 1.6,
+        size: 3.1,
+        speedRatio: Math.min(0.72, 0.62 + this.endlessBossCount * 0.02),
+      });
     }
 
     // 精英潮
@@ -1089,6 +1150,23 @@ export class Game {
     this.audio.play('levelup');
   }
 
+  /** 通关后继续无尽模式：回 40% 血 + 2s 无敌，怪海与 BOSS 持续升级 */
+  _continueEndless() {
+    this.audio.resume();
+    this.endless = true;
+    this.nextEndlessBoss = this.time + 65;
+    this.runDoubled = false;
+    this.player.dead = false;
+    this.player.heal(this.player.maxHp * 0.4);
+    this.player.invuln = 2.0;
+    this.state = 'playing';
+    Platform.gameplayStart();
+    this.audio.startBGM();
+    this.fx.ring(this.player.x, 0.25, this.player.z, 0xffd24a, 0.6, 14, 0.6);
+    this.hud.dirty = true;
+    this.hud.toast('无尽模式开启 · 怪海升级！');
+  }
+
   /** 一局结束只结算一次：发放晶核并推进每日任务（复活不结束本局，不重复发） */
   _settleRun(win) {
     const run = {
@@ -1328,6 +1406,7 @@ export class Game {
   }
 
   render() {
+    if (this._ctxLost) return;
     if (this.post && this.post.enabled) {
       this.post.composer.render();
     } else {
@@ -1341,6 +1420,7 @@ export class Game {
   onResize() {
     if (Platform.isMini) return;
     Platform.resize();
+    if (Platform.w <= 0 || Platform.h <= 0) return;
     this.renderer.setPixelRatio(Platform.dpr);
     this.renderer.setSize(Platform.w, Platform.h, false);
     this.camera.aspect = Platform.w / Platform.h;

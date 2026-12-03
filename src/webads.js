@@ -15,6 +15,12 @@ const mode = g ? (g.__WEB_PLATFORM__ || (g.PokiSDK ? 'poki' : (g.CrazyGames ? 'c
 let ready = false;
 let initP = null;
 let adBusy = false;
+let loadDone = false;
+let loadingStarted = false;
+let loadingStopped = false;
+let wantGameplay = false;
+let sentGameplay = false;
+const readyCbs = [];
 
 const AD_TIMEOUT_MS = 120000; // 回调丢失时的兜底，避免游戏永远卡在“广告中”
 
@@ -23,6 +29,40 @@ function emit(name) {
 }
 function adStart() { adBusy = true; emit('nm-ad-start'); }
 function adEnd() { adBusy = false; emit('nm-ad-end'); }
+
+function flushLifecycle() {
+  if (!ready || !g) return;
+  if (mode === 'crazygames' && g.CrazyGames && g.CrazyGames.SDK && g.CrazyGames.SDK.game) {
+    const gameSdk = g.CrazyGames.SDK.game;
+    if (!loadingStarted) {
+      loadingStarted = true;
+      try { gameSdk.loadingStart(); } catch (e) {}
+    }
+    if (loadDone && !loadingStopped) {
+      loadingStopped = true;
+      try { gameSdk.loadingStop(); } catch (e) {}
+    }
+    if (wantGameplay && !sentGameplay && loadingStopped) {
+      sentGameplay = true;
+      try { gameSdk.gameplayStart(); } catch (e) {}
+    } else if (!wantGameplay && sentGameplay) {
+      sentGameplay = false;
+      try { gameSdk.gameplayStop(); } catch (e) {}
+    }
+  } else if (mode === 'poki' && g.PokiSDK) {
+    if (loadDone && !loadingStopped) {
+      loadingStopped = true;
+      try { g.PokiSDK.gameLoadingFinished(); } catch (e) {}
+    }
+    if (wantGameplay && !sentGameplay && loadingStopped) {
+      sentGameplay = true;
+      try { g.PokiSDK.gameplayStart(); } catch (e) {}
+    } else if (!wantGameplay && sentGameplay) {
+      sentGameplay = false;
+      try { g.PokiSDK.gameplayStop(); } catch (e) {}
+    }
+  }
+}
 
 // CrazyGames 视频广告 → Promise<boolean>（true = 完整播放结束；false = 出错/无填充）
 function cgRequestAd(type) {
@@ -52,29 +92,66 @@ function cgRequestAd(type) {
 export const WebAds = {
   mode,
   get busy() { return adBusy; },
+  get ready() { return ready; },
   init() {
     if (!g || initP) return initP;
     initP = (async () => {
       if (mode === 'poki' && g.PokiSDK) {
-        try { g.PokiSDK.gameLoadingStart && g.PokiSDK.gameLoadingStart(); } catch (e) {}
+        if (!loadingStarted) {
+          loadingStarted = true;
+          try { g.PokiSDK.gameLoadingStart && g.PokiSDK.gameLoadingStart(); } catch (e) {}
+        }
         try { await g.PokiSDK.init(); } catch (e) { /* 降级 */ }
-        try { g.PokiSDK.gameLoadingFinished(); } catch (e) {}
         ready = true;
-      } else if (mode === 'crazygames' && g.CrazyGames) {
+        flushLifecycle();
+      } else if (mode === 'crazygames' && g.CrazyGames && g.CrazyGames.SDK) {
         try { await g.CrazyGames.SDK.init(); } catch (e) {}
-        try { g.CrazyGames.SDK.game.loadingStop(); } catch (e) {}
         ready = true;
+        flushLifecycle();
+      }
+      if (ready) {
+        while (readyCbs.length) {
+          const cb = readyCbs.shift();
+          try { cb(); } catch (e) {}
+        }
       }
     })();
     return initP;
   },
+  onReady(cb) {
+    if (!cb) return;
+    if (ready) { try { cb(); } catch (e) {} return; }
+    readyCbs.push(cb);
+  },
+  loadingStart() {
+    this.init();
+  },
+  loadingFinished() {
+    loadDone = true;
+    flushLifecycle();
+  },
   gameplayStart() {
-    if (!ready) return;
-    try { mode === 'poki' ? g.PokiSDK.gameplayStart() : g.CrazyGames.SDK.game.gameplayStart(); } catch (e) {}
+    wantGameplay = true;
+    flushLifecycle();
   },
   gameplayStop() {
-    if (!ready) return;
-    try { mode === 'poki' ? g.PokiSDK.gameplayStop() : g.CrazyGames.SDK.game.gameplayStop(); } catch (e) {}
+    wantGameplay = false;
+    flushLifecycle();
+  },
+  // CrazyGames 云存档（SDK v3 data 模块，同步读/写，失败静默回退本地）
+  getData(key) {
+    if (!ready || mode !== 'crazygames') return null;
+    try {
+      const d = g && g.CrazyGames && g.CrazyGames.SDK && g.CrazyGames.SDK.data;
+      return d && typeof d.getItem === 'function' ? d.getItem(key) : null;
+    } catch (e) { return null; }
+  },
+  setData(key, value) {
+    if (!ready || mode !== 'crazygames') return;
+    try {
+      const d = g && g.CrazyGames && g.CrazyGames.SDK && g.CrazyGames.SDK.data;
+      if (d && typeof d.setItem === 'function') d.setItem(key, value);
+    } catch (e) {}
   },
   // 插屏/中段广告：死亡结算等 gameplay 间隙调用（不一定会真的出广告，由门户决定）
   async commercialBreak() {
@@ -84,7 +161,7 @@ export const WebAds = {
       if (mode === 'poki') {
         await g.PokiSDK.commercialBreak(() => adStart());
         adEnd();
-      } else {
+      } else if (mode === 'crazygames') {
         await cgRequestAd('midgame');
       }
     } catch (e) { adEnd(); }

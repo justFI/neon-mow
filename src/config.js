@@ -312,8 +312,9 @@ export const META_CORE = {
 };
 
 // 永久强化：每项 perLevel 为每级加成，costs[i] 为 Lv i→i+1 的价格，满级 = costs.length
+// 2026-12-03：首级门槛 40→15，保证新人打完第一局即可买一次强化，拉动二局复玩
 export const META_UP = {
-  costs: [40, 90, 160, 260, 400],
+  costs: [15, 45, 95, 175, 290],
   hp:    { perLevel: 10 },     // 生命上限 +10/级
   dmg:   { perLevel: 0.05 },   // 伤害 +5%/级
   speed: { perLevel: 0.025 },  // 移速 +2.5%/级
@@ -328,12 +329,12 @@ export const DAILY = {
   pick: 3,
   reward: 30,
   pool: [
-    { id: 'run_kills',   label: '单局击杀', goal: 800,  mode: 'max', stat: 'kills' },
-    { id: 'total_kills', label: '累计击杀', goal: 3000, mode: 'sum', stat: 'kills' },
-    { id: 'survive',     label: '存活', unit: '秒', goal: 120, mode: 'max', stat: 'time' },
-    { id: 'survive_long', label: '存活', unit: '秒', goal: 240, mode: 'max', stat: 'time' },
+    { id: 'run_kills',   label: '单局击杀', goal: 450,  mode: 'max', stat: 'kills' },
+    { id: 'total_kills', label: '累计击杀', goal: 1800, mode: 'sum', stat: 'kills' },
+    { id: 'survive',     label: '存活', unit: '秒', goal: 90,  mode: 'max', stat: 'time' },
+    { id: 'survive_long', label: '存活', unit: '秒', goal: 210, mode: 'max', stat: 'time' },
     { id: 'boss',        label: '击败 BOSS', goal: 1,   mode: 'max', stat: 'boss' },
-    { id: 'level',       label: '达到等级', goal: 25,  mode: 'max', stat: 'level' },
-    { id: 'combo',       label: '最高连击', goal: 150, mode: 'max', stat: 'maxCombo' },
+    { id: 'level',       label: '达到等级', goal: 15,  mode: 'max', stat: 'level' },
+    { id: 'combo',       label: '最高连击', goal: 100, mode: 'max', stat: 'maxCombo' },
   ],
 };
