@@ -16,8 +16,13 @@ const BGM_FILES = { calm: 'audio/bgm_calm.wav', boss: 'audio/bgm_boss.wav' };
 const HAS_AUDIO_FILES = true;
 // 小游戏里同一音效的并发实例数（高频音效多开几个，避免互相截断）
 const POOL = { shoot: 2, hit: 2, kill: 2, pick: 2, crit: 2, meteor: 2 };
+// 新音效在小游戏端的音频文件回退映射（无需新增 .wav 资产）
+const MINI_FALLBACK = { parry: 'crit', gaze: 'nova', shatter: 'kill', slam: 'boss', blackhole: 'bomb' };
 // 高频音效最小间隔（秒）。浏览器与小游戏共用；小游戏有下限 MINI_GAP_FLOOR
-const MIN_GAP = { shoot: 0.055, hit: 0.05, kill: 0.04, crit: 0.08, pick: 0.06, meteor: 0.06 };
+const MIN_GAP = {
+  shoot: 0.055, hit: 0.05, kill: 0.04, crit: 0.08, pick: 0.06, meteor: 0.06,
+  shatter: 0.08, gaze: 0.12, parry: 0.10, slam: 0.12, blackhole: 0.25,
+};
 const MINI_GAP_FLOOR = 0.06;
 const SFX_VOL_MINI = 0.7;
 const BGM_VOL_MINI = 0.45;
@@ -189,6 +194,29 @@ export function synthSfx(name, ctx, out, t, noise) {
       hitNoise(ctx, out, noise, t, { type: 'lowpass', f: 2400, q: 0.6, dur: 0.45, peak: 0.22 });
       bell(ctx, out, t + 0.04, 1047, 0.48, 0.08);
       bell(ctx, out, t + 0.09, 1568, 0.44, 0.06);
+      break;
+    case 'parry': // 魔核斩断 / 极限闪避：清脆金属钟鸣和弦 + 高频斩空风声
+      bell(ctx, out, t, 1175, 0.28, 0.14);
+      bell(ctx, out, t + 0.02, 1760, 0.30, 0.11);
+      bell(ctx, out, t + 0.04, 2349, 0.32, 0.08);
+      hitNoise(ctx, out, noise, t, { type: 'highpass', f: 2800, q: 1.2, dur: 0.12, peak: 0.14 });
+      break;
+    case 'gaze': // 虚空凝视节拍重压：深沉低频叩击 + 幽冥共振音
+      voice(ctx, out, t, { type: 'sine', f: 130, f2: 52, dur: 0.24, peak: 0.24, atk: 0.005 });
+      voice(ctx, out, t, { type: 'triangle', f: 660, f2: 540, dur: 0.22, peak: 0.08, atk: 0.008, lp: 2200 });
+      break;
+    case 'shatter': // 道具碎裂：清脆短碎响 + 高音微铃
+      hitNoise(ctx, out, noise, t, { type: 'bandpass', f: 1900, q: 1.6, dur: 0.07, peak: 0.11 });
+      voice(ctx, out, t, { type: 'sine', f: 1600, f2: 900, dur: 0.08, peak: 0.05, atk: 0.002 });
+      break;
+    case 'slam': // 震地砸击 / 裂地爆：厚重低音重锤 + 低通闷响
+      voice(ctx, out, t, { type: 'sine', f: 110, f2: 38, dur: 0.38, peak: 0.30, atk: 0.004 });
+      hitNoise(ctx, out, noise, t, { type: 'lowpass', f: 750, q: 0.8, dur: 0.28, peak: 0.18 });
+      break;
+    case 'blackhole': // 引力黑洞坍缩：暗色下行扫频 + 宽频吸扯噪声
+      voice(ctx, out, t, { type: 'sawtooth', f: 260, f2: 48, dur: 0.65, peak: 0.16, atk: 0.02, lp: 720 });
+      voice(ctx, out, t, { type: 'sine', f: 120, f2: 34, dur: 0.65, peak: 0.28, atk: 0.01 });
+      hitNoise(ctx, out, noise, t, { type: 'bandpass', f: 620, q: 0.9, dur: 0.55, peak: 0.16 });
       break;
     default:
       break;
@@ -531,12 +559,13 @@ export class Audio {
   }
 
   _miniPlay(name) {
-    const list = this.inner[name];
+    const key = this.inner[name] ? name : MINI_FALLBACK[name];
+    const list = key ? this.inner[key] : null;
     if (!list || !list.length) return;
-    const gap = MIN_GAP[name];
+    const gap = MIN_GAP[name] || MIN_GAP[key];
     if (gap && !this._can(name, Math.max(gap, MINI_GAP_FLOOR))) return;
-    const idx = this.poolIdx[name] || 0;
-    this.poolIdx[name] = (idx + 1) % list.length;
+    const idx = this.poolIdx[key] || 0;
+    this.poolIdx[key] = (idx + 1) % list.length;
     try { list[idx].stop(); list[idx].play(); } catch (e) { /* 静默 */ }
   }
 

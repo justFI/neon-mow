@@ -1,7 +1,7 @@
 import * as THREE from '../vendor/three.min.js';
-import { WEAPON_PULSE, WEAPON_ORBIT, WEAPON_NOVA, WEAPON_BOLT, WEAPON_METEOR, WEAPON_INFO, CRIT } from './config.js';
+import { WEAPON_PULSE, WEAPON_ORBIT, WEAPON_NOVA, WEAPON_BOLT, WEAPON_METEOR, WEAPON_GAZE, WEAPON_INFO, CRIT } from './config.js';
 import { TAU, rand, clamp } from './util.js';
-import { glowTexture, streakTexture, bladeTexture, crescentTexture, ringTexture, cometTexture, runeTexture, scorchTexture, arcTexture, boltBodyTexture, shockRingTexture, crackTexture, slimArcTexture } from './fx.js';
+import { glowTexture, streakTexture, bladeTexture, crescentTexture, ringTexture, cometTexture, runeTexture, scorchTexture, arcTexture, boltBodyTexture, shockRingTexture, crackTexture, slimArcTexture, eyeTexture } from './fx.js';
 import { SPRITE_TILT } from './sprites.js';
 
 const BULLET_CAP = 320;
@@ -11,6 +11,7 @@ const ORBIT_GLOW_CAP = 16;
 const NOVA_CAP = 5;
 const METEOR_CAP = 10;
 const ZONE_CAP = 12;
+const GAZE_CAP = 4;
 const ADD = THREE.AdditiveBlending;
 
 // 霓虹武器统一材质：加法混合 + 不受色调映射压制，颜色允许 >1（HDR 直喂泛光）
@@ -50,8 +51,13 @@ export class WeaponSystem {
   constructor(game) {
     this.game = game;
     this.scene = game.scene;
-    this.timers = { pulse: 0, orbit: 0, nova: 0, bolt: 0, meteor: 0 };
+    this.timers = { pulse: 0, orbit: 0, nova: 0, bolt: 0, meteor: 0, gaze: 0 };
     this.orbitAngle = 0;
+    this.boltCycle = 0;
+    this.shrineT = 4.2;
+    this.shrineSlashLeft = 0;
+    this.shrineSlashTick = 0;
+    this._sigilIdx = 0;
 
     this._d = new THREE.Object3D();
     this._c = new THREE.Color();
@@ -361,6 +367,46 @@ export class WeaponSystem {
         burnDmg: 10, slow: false, evolved: false, color: 0xff6e3a, emberT: 0, phase: 0,
       });
     }
+
+    // =========================================================
+    // 等离子炮进化：4 枚悬浮星辰法阵环
+    // =========================================================
+    this.constellationRings = [];
+    const sigGeo = new THREE.PlaneGeometry(0.95, 0.95);
+    for (let i = 0; i < 4; i++) {
+      const mesh = new THREE.Mesh(sigGeo, neonMat({ map: runeTexture(), color: 0xffa83a, opacity: 0.78, side: THREE.DoubleSide }));
+      mesh.rotation.x = SPRITE_TILT * 0.72;
+      mesh.visible = false;
+      mesh.renderOrder = 7;
+      this.scene.add(mesh);
+      this.constellationRings.push({ mesh, flash: 0, wx: 0, wz: 0 });
+    }
+
+    // =========================================================
+    // 虚空凝视：地面符文巨眼 + 节拍压缩环
+    // =========================================================
+    this.gazeZones = [];
+    const gazeGeo = new THREE.PlaneGeometry(1, 1);
+    gazeGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < GAZE_CAP; i++) {
+      const eye = new THREE.Mesh(gazeGeo, neonMat({ map: eyeTexture(), color: 0xc46bff, opacity: 0, side: THREE.DoubleSide }));
+      eye.position.y = 0.08;
+      eye.visible = false;
+      eye.renderOrder = 4;
+      this.scene.add(eye);
+
+      const ring = new THREE.Mesh(gazeGeo, neonMat({ map: shockRingTexture(), color: 0xc46bff, opacity: 0, side: THREE.DoubleSide }));
+      ring.position.y = 0.06;
+      ring.visible = false;
+      ring.renderOrder = 3;
+      this.scene.add(ring);
+
+      this.gazeZones.push({
+        active: false, eye, ring,
+        x: 0, z: 0, r: 2.8, dmg: 20, slow: 1.8, evolved: false, color: 0xc46bff,
+        beatsLeft: 0, totalBeats: 3, beatGap: 0.42, beatT: 0, pulseT: 0,
+      });
+    }
   }
 
   // ---------------- 数值 ----------------
@@ -439,12 +485,30 @@ export class WeaponSystem {
     };
   }
 
+  gazeStats(p) {
+    const lv = Math.min(p.wp.gaze, 8);
+    if (lv <= 0) return null;
+    const t = WEAPON_GAZE[lv - 1];
+    const evo = p.evolved.gaze;
+    return {
+      dmg: t.dmg * (evo ? 1.65 : 1) * p.st.dmgMul,
+      r: t.r * (evo ? 1.3 : 1),
+      cd: t.cd * (evo ? 0.82 : 1) * p.st.cdMul,
+      beats: t.beats,
+      slow: t.slow,
+      vuln: !!evo,
+      evolved: !!evo,
+      color: evo ? 0xff5ce6 : 0xc46bff,
+    };
+  }
+
   // ---------------- 主更新 ----------------
   update(dt, p) {
     const g = this.game;
     const now = g.time;
 
     const ps = this.pulseStats(p);
+    this.updateConstellation(dt, p, ps);
     this.timers.pulse -= dt;
     if (ps && this.timers.pulse <= 0) {
       this.timers.pulse = ps.cd;
@@ -461,6 +525,7 @@ export class WeaponSystem {
       this.orbitRing.visible = false;
       this.orbitCircle.visible = false;
     }
+    this.updateShrine(dt, p, os);
 
     const ns = this.novaStats(p);
     this.timers.nova -= dt;
@@ -483,11 +548,42 @@ export class WeaponSystem {
       this.fireMeteor(p, ms);
     }
 
+    const gs = this.gazeStats(p);
+    this.timers.gaze -= dt;
+    if (gs && this.timers.gaze <= 0) {
+      this.timers.gaze = gs.cd;
+      this.fireGaze(p, gs);
+    }
+
     this.updateBullets(dt);
     this.updateNovas(dt);
     this.updateBolts(dt);
     this.updateMeteors(dt);
     this.updateBurnZones(dt);
+    this.updateGaze(dt);
+  }
+
+  _hitSolarCores(x, z, r, dmg, hits = null) {
+    const hz = this.game.hazards;
+    if (!hz || !hz.getActiveCores) return false;
+    const cores = hz.getActiveCores();
+    let hit = false;
+    for (let i = 0; i < cores.length; i++) {
+      const c = cores[i];
+      if (hits && hits.indexOf(c) >= 0) continue;
+      const dx = c.x - x, dz = c.z - z;
+      const rr = (c.r || 0.95) + r;
+      if (dx * dx + dz * dz <= rr * rr) {
+        if (hits) hits.push(c);
+        hz.damageCore(c, dmg, {
+          fx: this.game.fx,
+          onCoreBroken: (core, method) => this.game._onCoreBroken(core, method),
+        });
+        this.game.fx.spark(c.x, 1.0, c.z, 0xffe47a, 1.1, 0.14);
+        hit = true;
+      }
+    }
+    return hit;
   }
 
   nearest(x, z, range = 999, exclude = null) {
@@ -505,15 +601,52 @@ export class WeaponSystem {
     return best;
   }
 
+  updateConstellation(dt, p, ps) {
+    const active = !!(ps && ps.evolved);
+    for (let i = 0; i < this.constellationRings.length; i++) {
+      const s = this.constellationRings[i];
+      if (!active) { s.mesh.visible = false; continue; }
+      s.mesh.visible = true;
+      if (s.flash > 0) s.flash = Math.max(0, s.flash - dt * 5);
+      const baseA = (p.aimA != null ? p.aimA : p.facing) + Math.PI;
+      const arc = (i / 3 - 0.5) * 2.4;
+      const a = baseA + arc + Math.sin(this.game.time * 2.2 + i) * 0.14;
+      const wx = p.x + Math.sin(a) * 1.35;
+      const wz = p.z + Math.cos(a) * 1.35;
+      s.wx = wx; s.wz = wz;
+      s.mesh.position.set(wx, 1.18 + Math.sin(this.game.time * 4 + i * 1.4) * 0.08, wz);
+      s.mesh.rotation.z = this.game.time * (i % 2 === 0 ? 1.8 : -1.8);
+      const sc = 1 + s.flash * 0.42;
+      s.mesh.scale.setScalar(sc);
+      s.mesh.material.opacity = 0.62 + s.flash * 0.35;
+    }
+  }
+
   firePulse(p, st) {
-    const target = this.nearest(p.x, p.z, 17);
+    let target = this.nearest(p.x, p.z, 17);
+    const hz = this.game.hazards;
+    if (hz && hz.getActiveCores) {
+      const cores = hz.getActiveCores();
+      let bestD2 = target ? ((target.x - p.x) ** 2 + (target.z - p.z) ** 2) : (13 * 13);
+      for (let i = 0; i < cores.length; i++) {
+        const c = cores[i];
+        const d2 = (c.x - p.x) ** 2 + (c.z - p.z) ** 2;
+        if (d2 <= 169 && d2 < bestD2) { bestD2 = d2; target = c; }
+      }
+    }
     if (!target) return;
     if (p.playCast) p.playCast('pulse', target.x, target.z);
     const baseA = Math.atan2(target.z - p.z, target.x - p.x);
     for (let i = 0; i < st.n; i++) {
       const off = st.n === 1 ? 0 : (i - (st.n - 1) / 2) * 0.085;
-      const a = baseA + off + rand(-0.02, 0.02);
-      this.spawnBullet(p.x, 0.95, p.z, Math.cos(a), Math.sin(a), st);
+      let sx = p.x, sz = p.z;
+      if (st.evolved && this.constellationRings.length) {
+        const sig = this.constellationRings[(this._sigilIdx++) % this.constellationRings.length];
+        if (sig.mesh.visible) { sx = sig.wx; sz = sig.wz; sig.flash = 1; }
+      }
+      const aimA = Math.atan2(target.z - sz, target.x - sx);
+      const a = (st.evolved ? aimA : baseA) + off + rand(-0.02, 0.02);
+      this.spawnBullet(sx, 0.95, sz, Math.cos(a), Math.sin(a), st);
     }
     // 枪口：脚下法阵一闪 + 杖尖星芒 + 收束环 + 前喷粒子
     this.game.fx.rune(p.x, 0.06, p.z, st.color, 0.5, 1.2, 0.24, 3.2);
@@ -558,6 +691,11 @@ export class WeaponSystem {
       if (b.life <= 0) { b.active = false; continue; }
       b.x += b.vx * dt;
       b.z += b.vz * dt;
+
+      if (this._hitSolarCores(b.x, b.z, 0.38, b.dmg, b.hits)) {
+        b.pierce--;
+        if (b.pierce < 0) { b.active = false; continue; }
+      }
 
       // 撞怪判定
       const near = g.enemies.grid.query(b.x, b.z, 1.6);
@@ -698,6 +836,22 @@ export class WeaponSystem {
       const a = this.orbitAngle + (i * TAU) / blades;
       const bx = p.x + Math.cos(a) * st.r;
       const bz = p.z + Math.sin(a) * st.r;
+
+      // 命中烈焰魔核（可击破反制）
+      const hz = this.game.hazards;
+      if (hz && hz.getActiveCores) {
+        const cores = hz.getActiveCores();
+        for (let c = 0; c < cores.length; c++) {
+          const core = cores[c];
+          if (core._orbitCd && core._orbitCd > now) continue;
+          const dx = core.x - bx, dz = core.z - bz;
+          const rr = (core.r || 0.95) + 0.45;
+          if (dx * dx + dz * dz < rr * rr) {
+            core._orbitCd = now + st.cd;
+            this._hitSolarCores(bx, bz, 0.45, st.dmg);
+          }
+        }
+      }
 
       // 命中判定（每把刃独立冷却）
       const near = this.game.enemies.grid.query(bx, bz, 1.5);
@@ -845,6 +999,11 @@ export class WeaponSystem {
       this.game.showDamage(e.x, e.size + 0.8, e.z, st.dmg, died ? '#ffe97a' : '#ff9ee8', 1.0, false, e);
     }
 
+    this._hitSolarCores(p.x, p.z, st.r, st.dmg);
+    if (this.game.scenery) {
+      this.game.scenery.damageArea(p.x, p.z, st.r * 0.9, this.game.fx, this.game.pickups, p, this.game.audio);
+    }
+    this.game.fx.scorch(p.x, p.z, st.r * 2.1, 4.0);
     this.game.fx.addHitstop(0.06);
     this.game.fx.addShake(0.5);
     this.game.fx.burst(p.x, 0.4, p.z, st.color, 24, 10, 4);
@@ -935,6 +1094,7 @@ export class WeaponSystem {
     let target = this.nearest(p.x, p.z, 14);
     if (!target) return;
     if (p.playCast) p.playCast('bolt', target.x, target.z);
+    const firstTarget = target;
     const hit = [];
     let dmg = st.dmg;
 
@@ -952,6 +1112,36 @@ export class WeaponSystem {
       target = this.nearest(target.x, target.z, st.range, hit);
       dmg *= 0.92;
     }
+
+    if (p.evolved.bolt) {
+      this.boltCycle++;
+      if (this.boltCycle % 3 === 0) {
+        const tx = firstTarget.x, tz = firstTarget.z;
+        const skyDmg = st.dmg * 1.25;
+        this.addBoltSeg(tx - 1.4, 19, tz - 1.0, tx, 0.2, tz, 0xfff0a8, {
+          segs: 14, amp: 1.0, thick: 0.22, life: 0.34,
+        });
+        const near = this.game.enemies.grid.query(tx, tz, 3.2);
+        for (let i = 0; i < near.length; i++) {
+          const e = near[i];
+          if (!e.alive) continue;
+          const dx = e.x - tx, dz = e.z - tz;
+          if (dx * dx + dz * dz <= (2.8 + e.radius) ** 2) {
+            const died = this.game.enemies.damage(e, skyDmg, tx, tz, CRIT.evolvedBonus);
+            this.game.showDamage(e.x, e.size + 1.0, e.z, skyDmg, died ? '#ffe97a' : '#d8f0ff', 1.15, false, e);
+          }
+        }
+        this._hitSolarCores(tx, tz, 2.8, skyDmg);
+        this.game.fx.scorch(tx, tz, 3.8, 4.5);
+        this.game.fx.ring(tx, 0.25, tz, 0xfff0a8, 0.4, 3.1, 0.32);
+        this.game.fx.burst(tx, 0.6, tz, 0xfff0a8, 18, 11, 8);
+        this.game.fx.spark(tx, 1.2, tz, 0xffffff, 2.1, 0.22);
+        this.game.fx.addShake(0.32);
+        if (this.game.scenery) this.game.scenery.damageArea(tx, tz, 2.8, this.game.fx, this.game.pickups, p, this.game.audio);
+        if (this.game.pulseEnv) this.game.pulseEnv(0.22, 0x101c3a, 0.28, 0.35);
+      }
+    }
+
     this.game.audio.play('bolt');
     this.game.fx.addShake(0.14);
   }
@@ -1198,6 +1388,11 @@ export class WeaponSystem {
           const died = g.enemies.damage(e, m.dmg, m.tx, m.tz, m.evolved ? CRIT.evolvedBonus : 0);
           g.showDamage(e.x, e.size + 0.8, e.z, m.dmg, died ? '#ffe97a' : '#ffaa66', died ? 1.15 : 1.0, false, e);
         }
+        this._hitSolarCores(m.tx, m.tz, m.r, m.dmg);
+        if (g.scenery) {
+          g.scenery.damageArea(m.tx, m.tz, m.r, g.fx, g.pickups, g.player, g.audio);
+        }
+        g.fx.scorch(m.tx, m.tz, m.r * 2.2, 5.2);
         g.fx.ring(m.tx, 0.22, m.tz, m.color, 0.4, m.r * 1.15, 0.36);
         g.fx.ring(m.tx, 0.28, m.tz, 0xffffff, 0.2, m.r * 0.72, 0.22);
         g.fx.burst(m.tx, 0.5, m.tz, m.color, 18, 9.5, 10);
@@ -1284,6 +1479,172 @@ export class WeaponSystem {
     }
   }
 
+  updateShrine(dt, p, os) {
+    if (!p.evolved.orbit || !os) {
+      this.shrineSlashLeft = 0;
+      return;
+    }
+    if (this.shrineSlashLeft > 0) {
+      this.shrineSlashTick -= dt;
+      if (this.shrineSlashTick <= 0) {
+        this.shrineSlashTick = 0.09;
+        const a = rand(0, TAU);
+        const cx = p.x + rand(-os.r * 0.4, os.r * 0.4);
+        const cz = p.z + rand(-os.r * 0.4, os.r * 0.4);
+        this.game.fx.slash(cx, 0.9, cz, a, os.r * 2.4, 0.34, 0xffe97a, 0.24);
+        if (this.shrineSlashLeft === 6 || this.shrineSlashLeft === 3) {
+          const slashDmg = os.dmg * 0.65;
+          const rad = os.r * 1.55;
+          const near = this.game.enemies.grid.query(p.x, p.z, rad + 1.0);
+          for (let i = 0; i < near.length; i++) {
+            const e = near[i];
+            if (!e.alive) continue;
+            const dx = e.x - p.x, dz = e.z - p.z;
+            if (dx * dx + dz * dz <= (rad + e.radius) ** 2) {
+              const died = this.game.enemies.damage(e, slashDmg, e.x, e.z, CRIT.evolvedBonus);
+              this.game.showDamage(e.x, e.size + 0.8, e.z, slashDmg, died ? '#ffe97a' : '#fff0a0', 0.95, false, e);
+            }
+          }
+          this._hitSolarCores(p.x, p.z, rad, slashDmg);
+          if (this.game.scenery) {
+            this.game.scenery.damageArea(p.x, p.z, rad, this.game.fx, this.game.pickups, p, this.game.audio);
+          }
+        }
+        this.shrineSlashLeft--;
+      }
+      return;
+    }
+    this.shrineT -= dt;
+    if (this.shrineT <= 0) {
+      const hasEnemy = this.nearest(p.x, p.z, os.r * 1.85) || (this.game.hazards && this.game.hazards.getActiveCores().length > 0);
+      if (!hasEnemy) {
+        this.shrineT = 0.4;
+        return;
+      }
+      this.shrineT = 4.2;
+      this.shrineSlashLeft = 6;
+      this.shrineSlashTick = 0;
+      if (this.game.pulseEnv) this.game.pulseEnv(0.24, 0x1c0818, 0.65, 0.35);
+    }
+  }
+
+  fireGaze(p, st) {
+    const list = this.game.enemies.list;
+    let best = null;
+    let bestScore = -1;
+    const step = list.length > 40 ? Math.ceil(list.length / 24) : 1;
+    for (let i = 0; i < list.length; i += step) {
+      const e = list[i];
+      if (!e.alive) continue;
+      const d2 = (e.x - p.x) ** 2 + (e.z - p.z) ** 2;
+      if (d2 > 12.5 * 12.5) continue;
+      const near = this.game.enemies.grid.query(e.x, e.z, st.r);
+      const score = near.length + (e.cfg.isBoss ? 3 : 0);
+      if (score > bestScore) { bestScore = score; best = e; }
+    }
+    if (!best) best = this.nearest(p.x, p.z, 13.5);
+    if (!best) return;
+
+    if (p.playCast) p.playCast('gaze', best.x, best.z);
+    let slot = null;
+    for (let i = 0; i < this.gazeZones.length; i++) {
+      if (!this.gazeZones[i].active) { slot = this.gazeZones[i]; break; }
+      if (!slot || this.gazeZones[i].beatsLeft < slot.beatsLeft) slot = this.gazeZones[i];
+    }
+    if (!slot) return;
+    slot.active = true;
+    slot.x = best.x;
+    slot.z = best.z;
+    slot.r = st.r;
+    slot.dmg = st.dmg;
+    slot.slow = st.slow;
+    slot.evolved = st.evolved;
+    slot.color = st.color;
+    slot.beatsLeft = st.beats;
+    slot.totalBeats = st.beats;
+    slot.beatGap = 0.42;
+    slot.beatT = 0.05;
+    slot.pulseT = 1;
+
+    slot.eye.position.set(slot.x, 0.08, slot.z);
+    slot.eye.material.color.setHex(st.color).multiplyScalar(1.25);
+    slot.eye.visible = true;
+    slot.ring.position.set(slot.x, 0.06, slot.z);
+    slot.ring.material.color.setHex(st.color);
+    slot.ring.visible = true;
+  }
+
+  updateGaze(dt) {
+    const g = this.game;
+    for (let i = 0; i < this.gazeZones.length; i++) {
+      const gz = this.gazeZones[i];
+      if (!gz.active) continue;
+      if (gz.pulseT > 0) gz.pulseT = Math.max(0, gz.pulseT - dt * 4);
+
+      if (gz.beatsLeft > 0) {
+        gz.beatT -= dt;
+        while (gz.beatT <= 0 && gz.beatsLeft > 0) {
+          const isFinal = gz.beatsLeft === 1;
+          gz.beatsLeft--;
+          gz.beatT += gz.beatGap;
+          gz.pulseT = 1;
+          const beatDmg = (isFinal && gz.evolved) ? gz.dmg * 1.35 : gz.dmg;
+          g.audio.play('gaze');
+          g.fx.ring(gz.x, 0.16, gz.z, gz.color, gz.r, 0.4, 0.28);
+          g.fx.addShake(isFinal && gz.evolved ? 0.30 : 0.12);
+
+          const near = g.enemies.grid.query(gz.x, gz.z, gz.r + 1.0);
+          for (let j = 0; j < near.length; j++) {
+            const e = near[j];
+            if (!e.alive) continue;
+            const dx = e.x - gz.x, dz = e.z - gz.z;
+            const rr = gz.r + e.radius;
+            if (dx * dx + dz * dz > rr * rr) continue;
+            if (isFinal && gz.evolved && !e.cfg.isBoss) {
+              e.x = gz.x + dx * 0.45;
+              e.z = gz.z + dz * 0.45;
+            }
+            e.slow = Math.max(e.slow, e.cfg.isBoss ? gz.slow * 0.35 : gz.slow);
+            if (gz.evolved) {
+              e.vulnT = Math.max(e.vulnT, 2.4);
+              e.vulnMul = Math.max(e.vulnMul || 1, 1.3);
+            }
+            const died = g.enemies.damage(e, beatDmg, gz.x, gz.z, gz.evolved ? CRIT.evolvedBonus : 0);
+            g.showDamage(e.x, e.size + 0.8, e.z, beatDmg, died ? '#ffe97a' : '#e0a6ff', isFinal ? 1.1 : 0.92, false, e);
+          }
+          this._hitSolarCores(gz.x, gz.z, gz.r, beatDmg);
+          if (isFinal && gz.evolved) {
+            g.fx.scorch(gz.x, gz.z, gz.r * 2.1, 4.5);
+            g.fx.burst(gz.x, 0.7, gz.z, gz.color, 20, 10, 6);
+            if (g.scenery) g.scenery.damageArea(gz.x, gz.z, gz.r, g.fx, g.pickups, g.player, g.audio);
+          }
+        }
+      } else if (gz.pulseT <= 0.05) {
+        gz.active = false;
+        gz.eye.visible = false;
+        gz.ring.visible = false;
+        continue;
+      }
+
+      const eyeScale = gz.r * 1.15 * (0.9 + gz.pulseT * 0.28);
+      gz.eye.scale.setScalar(eyeScale);
+      gz.eye.material.opacity = 0.72 + gz.pulseT * 0.28;
+      gz.ring.scale.setScalar(gz.r * 2.15);
+      gz.ring.material.opacity = 0.45 + gz.pulseT * 0.4;
+    }
+  }
+
+  /** 极限闪避反击齐射：朝四周射出 6 发高穿甲霓虹反击弹 */
+  fireDashCounter(p) {
+    const ps = p.wp.pulse > 0 ? this.pulseStats(p) : null;
+    const dmg = Math.max(28, (ps ? ps.dmg : 28) * 1.45) * p.st.dmgMul;
+    const st = { dmg, pierce: 3, evolved: true, color: 0x4de2ff };
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * TAU + 0.25;
+      this.spawnBullet(p.x, 0.95, p.z, Math.cos(a), Math.sin(a), st);
+    }
+  }
+
   reset() {
     for (const b of this.bullets) b.active = false;
     this.bulletBody.count = 0;
@@ -1319,11 +1680,25 @@ export class WeaponSystem {
       z.scorch.visible = false;
       z.ring.visible = false;
     }
+    for (const s of this.constellationRings) {
+      s.flash = 0;
+      s.mesh.visible = false;
+    }
+    for (const gz of this.gazeZones) {
+      gz.active = false;
+      gz.eye.visible = false;
+      gz.ring.visible = false;
+    }
     this.timers.pulse = 0;
     this.timers.orbit = 0;
     this.timers.nova = 0;
     this.timers.bolt = 0;
     this.timers.meteor = 0;
+    this.timers.gaze = 0;
     this.orbitAngle = 0;
+    this.boltCycle = 0;
+    this.shrineT = 4.2;
+    this.shrineSlashLeft = 0;
+    this.shrineSlashTick = 0;
   }
 }

@@ -6,7 +6,7 @@
 // 全新存档（所有强化 0）时对局数值与改动前完全一致。
 // ============================================================
 import { Platform } from './platform.js';
-import { CRIT, META_CORE, META_UP, DAILY } from './config.js';
+import { CRIT, META_CORE, META_UP, DAILY, BOSS_RUSH } from './config.js';
 
 export const META_KEY = 'neon_mow_meta_v1';
 export const UP_KEYS = ['hp', 'dmg', 'speed', 'crit', 'magnet', 'xp'];
@@ -196,8 +196,10 @@ export class Meta {
     const kills = Math.floor(run.kills / META_CORE.perKills);
     const secs = Math.floor(run.time / META_CORE.perSec);
     const boss = META_CORE.perBoss * (run.bosses || 0);
-    const win = run.win ? META_CORE.win : 0;
-    return { total: kills + secs + boss + win, kills, secs, boss, win };
+    const win = run.win ? (run.bossRush ? BOSS_RUSH.clearBonusCores : META_CORE.win) : 0;
+    const mul = run.coreMul || 1;
+    const total = Math.round((kills + secs + boss + win) * mul);
+    return { total, kills, secs, boss, win, mul };
   }
 
   /**
@@ -241,7 +243,10 @@ export class Meta {
       player.hp = player.maxHp;
     }
     if (L('dmg')) player.st.dmgMul *= 1 + this.bonus('dmg');
-    if (L('speed')) player.st.speedMul *= 1 + this.bonus('speed');
+    if (L('speed')) {
+      player.st.speedMul *= 1 + this.bonus('speed');
+      if (L('speed') >= this.maxLv()) player.addMaxDashCharge();
+    }
     if (L('magnet')) player.st.magnet *= 1 + this.bonus('magnet');
     CRIT.chance = CRIT_BASE + this.bonus('crit');
     return 1 + this.bonus('xp');

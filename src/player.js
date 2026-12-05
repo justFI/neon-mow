@@ -24,7 +24,7 @@ const CAST_FRAME = {
 const ORB_AT = MAGE_ORB_AT;
 
 // 法术颜色：每把武器一个色，杖头充能球跟着变
-const CAST_COLOR = { pulse: 0x22ccff, bolt: 0x9a6bff, nova: 0xff45bb, meteor: 0xff6e3a };
+const CAST_COLOR = { pulse: 0x22ccff, bolt: 0x9a6bff, nova: 0xff45bb, meteor: 0xff6e3a, gaze: 0xc46bff };
 
 /**
  * 主角：Q 版小法师（three.js 离线预渲染的 2D 立绘）
@@ -151,16 +151,19 @@ export class Player {
     this.aimA = 0;        // 出手方向（世界）
     this.castSpin = 0;
 
-    // 主动闪避
-    this.dashCd = 0;
+    // 主动闪避（多段充能）
     this.dashMaxCd = DASH.cd;
+    this.dashMaxCharges = DASH.charges || 2;
+    this.dashCharges = this.dashMaxCharges;
+    this.dashRegen = 0;
     this.dashT = 0;
     this.dashDirX = 0;
     this.dashDirZ = 1;
+    this.dashPerfectUsed = false;
 
     this.st = { dmgMul: 1, cdMul: 1, speedMul: 1, magnet: PLAYER.magnet };
-    this.wp = { pulse: 0, orbit: 0, nova: 0, bolt: 0, meteor: 0 };
-    this.evolved = { pulse: false, orbit: false, nova: false, bolt: false, meteor: false };
+    this.wp = { pulse: 0, orbit: 0, nova: 0, bolt: 0, meteor: 0, gaze: 0 };
+    this.evolved = { pulse: false, orbit: false, nova: false, bolt: false, meteor: false, gaze: false };
     this.passive = { dmg: 0, rate: 0, speed: 0, hp: 0, magnet: 0 };
 
     this.group.position.set(0, 0, 0);
@@ -168,6 +171,10 @@ export class Player {
     this.ringMat.color.setHex(0x6fe8ff);
     this.spriteMat.color.setHex(0xffffff);
     this.sprite.visible = true;
+  }
+
+  get dashCd() {
+    return this.dashCharges > 0 ? 0 : Math.max(0, this.dashMaxCd - this.dashRegen);
   }
 
   get speed() { return PLAYER.speed * this.st.speedMul * this.tempo; }
@@ -178,9 +185,30 @@ export class Player {
     return n;
   }
 
+  addMaxDashCharge() {
+    const cap = DASH.maxChargesCap || 3;
+    if (this.dashMaxCharges < cap) {
+      this.dashMaxCharges++;
+      this.dashCharges = Math.min(this.dashMaxCharges, this.dashCharges + 1);
+    }
+  }
+
+  refundDash(frac = 0.5) {
+    if (this.dashCharges >= this.dashMaxCharges) {
+      this.dashRegen = 0;
+      return;
+    }
+    this.dashRegen += frac * this.dashMaxCd;
+    while (this.dashRegen >= this.dashMaxCd && this.dashCharges < this.dashMaxCharges) {
+      this.dashRegen -= this.dashMaxCd;
+      this.dashCharges++;
+    }
+    if (this.dashCharges >= this.dashMaxCharges) this.dashRegen = 0;
+  }
+
   /** 主动闪避冲刺 */
   tryDash(ix = 0, iz = 0) {
-    if (this.dead || this.dashCd > 0) return false;
+    if (this.dead || this.dashCharges <= 0 || this.dashT > 0.04) return false;
     const ilen = Math.hypot(ix, iz);
     if (ilen > 0.05) {
       this.dashDirX = ix / ilen;
@@ -195,8 +223,9 @@ export class Player {
         this.dashDirZ = Math.cos(this.facing);
       }
     }
+    this.dashCharges--;
     this.dashT = DASH.duration;
-    this.dashCd = DASH.cd;
+    this.dashPerfectUsed = false;
     this.invuln = Math.max(this.invuln, DASH.invuln);
     const spd = this.speed * DASH.speedMul;
     this.vx = this.dashDirX * spd;
@@ -205,7 +234,7 @@ export class Player {
   }
 
   /**
-   * 触发一次攻击动作。kind: 'pulse' | 'bolt' | 'nova' | 'meteor'
+   * 触发一次攻击动作。kind: 'pulse' | 'bolt' | 'nova' | 'meteor' | 'gaze'
    * tx/tz 是瞄准点（世界坐标），用来决定前顶方向；新星不给方向（原地爆发）。
    */
   playCast(kind, tx, tz) {
@@ -213,7 +242,7 @@ export class Player {
     if (tx !== undefined && tz !== undefined) {
       this.aimA = Math.atan2(tx - this.x, tz - this.z);
     }
-    const dur = kind === 'nova' ? 0.52 : kind === 'meteor' ? 0.38 : kind === 'bolt' ? 0.30 : 0.22;
+    const dur = kind === 'nova' ? 0.52 : kind === 'meteor' ? 0.38 : kind === 'gaze' ? 0.34 : kind === 'bolt' ? 0.30 : 0.22;
     // 连射时不要每次都从"后仰"重来，从中段续上，避免 7Hz 抽动
     if (this.cast > 0 && this.castKind === kind && this.castDur > 0) {
       this.cast = Math.max(this.cast, dur * 0.34); // 至少还留着"前顶"的余势
@@ -270,7 +299,14 @@ export class Player {
     this.spawnT = Math.min(1, this.spawnT + dt * 3);
     this.invuln = Math.max(0, this.invuln - dt);
     if (this.hurtFlash > 0) this.hurtFlash -= dt;
-    if (this.dashCd > 0) this.dashCd = Math.max(0, this.dashCd - dt);
+    if (this.dashCharges < this.dashMaxCharges) {
+      this.dashRegen += dt;
+      if (this.dashRegen >= this.dashMaxCd) {
+        this.dashRegen -= this.dashMaxCd;
+        this.dashCharges++;
+        if (this.dashCharges >= this.dashMaxCharges) this.dashRegen = 0;
+      }
+    }
 
     // 移动：目标速度 + 指数加减速。起步约 70ms 到速、停步约 55ms 站稳，
     // 不再有"瞬间满速 / 松手急停"的木偶感；朝向跟真实速度走，转身不会比身体快半拍
@@ -428,12 +464,19 @@ export class Player {
     switch (p.kind) {
       case 'dmg': this.st.dmgMul *= 1.18; break;
       case 'rate': this.st.cdMul *= 0.88; break;
-      case 'speed': this.st.speedMul *= 1.09; break;
+      case 'speed':
+        this.st.speedMul *= 1.09;
+        if (this.passive.speed === PASSIVES.speed.max) {
+          this.addMaxDashCharge();
+          return 'dash_cap';
+        }
+        break;
       case 'hp':
         this.maxHp += 25;
         this.heal(25);
         break;
       case 'magnet': this.st.magnet += 1.2; break;
     }
+    return null;
   }
 }

@@ -1,7 +1,7 @@
 import * as THREE from '../vendor/three.min.js';
 import { Platform } from './platform.js';
 import { fmtTime, fmtNum, clamp } from './util.js';
-import { META, PASSIVES, WEAPON_INFO, DAILY, META_UP, DASH } from './config.js';
+import { META, PASSIVES, WEAPON_INFO, DAILY, META_UP, DASH, DIFFICULTIES, DIFF_ORDER, BOSS_RUSH } from './config.js';
 import { taskDef } from './meta.js';
 import { t, I18N } from './i18n.js';
 import { COVER_DATAURL } from './cover-data.js';
@@ -29,6 +29,7 @@ const PASSIVE_COLOR = {
 
 const TRACK_COLOR = {
   boss: '#ff4d6a',
+  core: '#ffaa22',
   chest: '#ffd24a',
   magnet: '#4de2ff',
   bomb: '#ff66dd',
@@ -469,6 +470,39 @@ export function drawIcon(ctx, id, cx, cy, r, color = C.cyan) {
     ctx.lineTo(r * 0.24, -r * 0.04);
     ctx.closePath();
     ctx.fill();
+  } else if (id === 'gaze') {
+    // 虚空凝视：魔眼外轮廓 + 虹膜环 + 竖瞳高光
+    ctx.lineWidth = Math.max(1.2, r * 0.14);
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.92, 0);
+    ctx.quadraticCurveTo(0, -r * 0.68, r * 0.92, 0);
+    ctx.quadraticCurveTo(0, r * 0.68, -r * 0.92, 0);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.globalAlpha = 0.25;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#070a18';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.10, r * 0.28, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(-r * 0.10, -r * 0.12, r * 0.08, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'pause') {
+    // 暂停双竖杠
+    const bw = Math.max(2, r * 0.28);
+    const bh = r * 1.15;
+    const gap = r * 0.22;
+    ctx.beginPath();
+    ctx.rect(-gap - bw, -bh * 0.5, bw, bh);
+    ctx.rect(gap, -bh * 0.5, bw, bh);
+    ctx.fill();
   } else {
     // 通用菱形兜底
     ctx.beginPath();
@@ -662,6 +696,7 @@ export class HUD {
 
     if (game.state === 'ready') { this.drawReady(game); return; }
     if (game.state === 'shop') { this.drawShop(game); return; }
+    if (game.state === 'paused') { this.drawPlayHUD(game); this.drawPaused(game); return; }
     if (game.state === 'levelup') { this.drawPlayHUD(game); this.drawLevelUp(game); return; }
     if (game.state === 'dead') { this.drawPlayHUD(game); this.drawDead(game); return; }
     if (game.state === 'win') { this.drawPlayHUD(game); this.drawWin(game); return; }
@@ -717,8 +752,13 @@ export class HUD {
     glowText(ctx, String(game.level), cx, cy + 1, `900 ${32 * k}px ${FONT}`, C.text, 'center', 10);
     glowText(ctx, 'LV', cx, cy + 26 * k, `700 ${11 * k}px ${FONT}`, C.dim);
 
-    glowText(ctx, fmtTime(game.endless ? game.time : game.timeLeft), W / 2, 48 * k, `900 ${44 * k}px "DIN Alternate", ${FONT}`, game.endless ? C.gold : C.text, 'center', 12);
-    glowText(ctx, game.endless ? t('无尽模式') : 'SURVIVE', W / 2, 88 * k, `700 ${12 * k}px ${FONT}`, game.endless ? C.gold : C.cyanDim);
+    const isRush = game.mode === 'bossrush';
+    const topTime = fmtTime((game.endless || isRush) ? game.time : game.timeLeft);
+    const topSub = isRush
+      ? `BOSS ${Math.min(BOSS_RUSH.waves.length, Math.max(1, game.bossRushIdx))}/${BOSS_RUSH.waves.length}`
+      : (game.endless ? t('无尽模式') : 'SURVIVE');
+    glowText(ctx, topTime, W / 2, 48 * k, `900 ${44 * k}px "DIN Alternate", ${FONT}`, (game.endless || isRush) ? C.gold : C.text, 'center', 12);
+    glowText(ctx, topSub, W / 2, 88 * k, `700 ${12 * k}px ${FONT}`, (game.endless || isRush) ? C.gold : C.cyanDim);
 
     const kp = 1 + this.killPop * 0.12;
     ctx.save();
@@ -794,7 +834,8 @@ export class HUD {
       ctx.strokeStyle = 'rgba(255,120,90,0.6)';
       ctx.stroke();
       const phTxt = bs.bossPhase === 3 ? t('狂暴') : bs.bossPhase === 2 ? t('二阶段') : t('一阶段');
-      glowText(ctx, t(bs.bossName || 'BOSS') + ' · ' + phTxt, W / 2, by - 7 * k, `800 ${13 * k}px ${FONT}`, '#ff9a6a', 'center', 8);
+      const vulnTxt = bs.vulnT > 0 ? ' · ' + t('破防 ×1.5') : '';
+      glowText(ctx, t(bs.bossName || 'BOSS') + ' · ' + phTxt + vulnTxt, W / 2, by - 7 * k, `800 ${13 * k}px ${FONT}`, bs.vulnT > 0 ? '#6ff8ff' : '#ff9a6a', 'center', 8);
       glowText(ctx, Math.ceil(pct * 100) + '%', W / 2, by + bh / 2 + 1, `700 ${11 * k}px ${FONT}`, '#ffffff', 'center');
       topHudBottom = by + bh;
     }
@@ -857,8 +898,18 @@ export class HUD {
       ctx.stroke();
     }
 
-    // 静音开关（右下角）
+    // 静音开关 & 暂停键（右下角）
     const mw = 64 * k, mh = 64 * k, mx = W - mw - 20 * k, my = H - mh - 20 * k;
+    const pxBtn = mx - mw - 10 * k;
+    rr(ctx, pxBtn, my, mw, mh, 16 * k);
+    ctx.fillStyle = 'rgba(12,20,36,0.7)';
+    ctx.fill();
+    ctx.strokeStyle = C.line;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    drawIcon(ctx, 'pause', pxBtn + mw / 2, my + mh / 2, mw * 0.25, C.text);
+    this.taps.push({ x: pxBtn, y: my, w: mw, h: mh, id: 'pause' });
+
     rr(ctx, mx, my, mw, mh, 16 * k);
     ctx.fillStyle = 'rgba(12,20,36,0.7)';
     ctx.fill();
@@ -904,7 +955,8 @@ export class HUD {
     const ctx = this.ctx;
     const W = this.LW, H = this.LH;
     const edge = Math.round(Math.min(W, H) * 0.14);
-    const a0 = (0.52 * hf).toFixed(3);
+    const rf = (this.game && this.game.settings && this.game.settings.reduceFlash) ? 0.45 : 1;
+    const a0 = (0.52 * hf * rf).toFixed(3);
     ctx.save();
 
     let g = ctx.createLinearGradient(0, 0, 0, edge);
@@ -931,7 +983,7 @@ export class HUD {
     ctx.fillStyle = g;
     ctx.fillRect(W - edge, 0, edge, H);
 
-    ctx.strokeStyle = `rgba(255,70,100,${(0.65 * hf).toFixed(3)})`;
+    ctx.strokeStyle = `rgba(255,70,100,${(0.65 * hf * rf).toFixed(3)})`;
     ctx.lineWidth = 3;
     ctx.strokeRect(1.5, 1.5, W - 3, H - 3);
     ctx.restore();
@@ -1053,10 +1105,14 @@ export class HUD {
     const dcy = dy + dr;
     const dx = dcx - dr;
 
+    const charges = p ? (p.dashCharges || 0) : (DASH.charges || 2);
+    const maxCharges = p ? (p.dashMaxCharges || 2) : (DASH.charges || 2);
+    const regen = p ? (p.dashRegen || 0) : 0;
+    const dashMax = (p && p.dashMaxCd) || DASH.cd || 2.8;
     const dashCd = Math.max(0, (p && p.dashCd) || 0);
-    const dashMax = (p && p.dashMaxCd) || DASH.cd || 3.2;
     const dashT = (p && p.dashT) || 0;
-    const ready = dashCd <= 0;
+    const ready = charges > 0;
+    const prog = charges < maxCharges ? clamp(regen / dashMax, 0, 1) : 1;
 
     ctx.save();
     if (ready) {
@@ -1076,12 +1132,21 @@ export class HUD {
       ctx.strokeStyle = dashT > 0 ? '#FFFFFF' : C.cyan;
       ctx.stroke();
 
+      if (charges < maxCharges && prog > 0) {
+        const startA = -Math.PI / 2;
+        const endA = startA + prog * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(dcx, dcy, dr + 2.5 * k, startA, endA);
+        ctx.lineWidth = Math.max(1.6, 2.2 * k);
+        ctx.strokeStyle = C.gold;
+        ctx.stroke();
+      }
+
       drawIcon(ctx, 'dash', dcx, dcy - (Platform.isTouch ? 0 : 4 * k), dr * 0.44, '#7BE9FF');
       if (!Platform.isTouch) {
         glowText(ctx, 'SPACE', dcx, dcy + dr * 0.56, `800 ${Math.max(7.5, 9 * k)}px ${FONT}`, 'rgba(180,242,255,0.9)', 'center');
       }
     } else {
-      const prog = clamp(1 - dashCd / dashMax, 0, 1);
       ctx.beginPath();
       ctx.arc(dcx, dcy, dr, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(8,14,26,0.82)';
@@ -1112,6 +1177,33 @@ export class HUD {
 
       glowText(ctx, dashCd.toFixed(1), dcx, dcy + 1, `900 ${Math.max(12, 20 * k)}px ${FONT}`, C.text, 'center', 4);
     }
+
+    // 多段充能格指示器（按钮顶部居中一排发光小圆点）
+    if (maxCharges > 1) {
+      const gap = 12 * k;
+      const rPip = Math.max(2.6, 3.6 * k);
+      const totalW = (maxCharges - 1) * gap;
+      const pipY = dy - 7 * k;
+      for (let i = 0; i < maxCharges; i++) {
+        const px = dcx - totalW * 0.5 + i * gap;
+        ctx.beginPath();
+        ctx.arc(px, pipY, rPip, 0, Math.PI * 2);
+        if (i < charges) {
+          ctx.fillStyle = '#7BE9FF';
+          ctx.shadowColor = C.cyan;
+          ctx.shadowBlur = 6;
+          ctx.fill();
+          ctx.shadowBlur = 0;
+        } else {
+          ctx.fillStyle = 'rgba(12,24,42,0.85)';
+          ctx.fill();
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = 'rgba(77,226,255,0.45)';
+          ctx.stroke();
+        }
+      }
+    }
+
     ctx.restore();
     this.taps.push({ x: dx, y: dy, w: dw, h: dw, id: 'dash' });
   }
@@ -1134,6 +1226,10 @@ export class HUD {
     const tr = game.pickups && game.pickups.getTrackables ? game.pickups.getTrackables() : [];
     for (let i = 0; i < tr.length; i++) {
       targets.push(tr[i]);
+    }
+    const hzTr = game.hazards && game.hazards.getTrackables ? game.hazards.getTrackables() : [];
+    for (let i = 0; i < hzTr.length; i++) {
+      targets.push(hzTr[i]);
     }
     if (!targets.length) return;
 
@@ -1466,7 +1562,94 @@ export class HUD {
     ctx.restore();
   }
 
-  // ---------------- 开场 ----------------
+  // ---------------- 暂停与舒适度设置 ----------------
+  drawPaused(game) {
+    const ctx = this.ctx;
+    const W = this.LW, H = this.LH;
+    const land = this.land;
+    this.taps.length = 0;
+
+    ctx.fillStyle = 'rgba(3,6,14,0.82)';
+    ctx.fillRect(0, 0, W, H);
+
+    const ds = clamp(600 / (Platform.w || 600), 1, 1.45);
+    const cw = land ? Math.min(440, W - 70) : Math.min(500, W - 72);
+    const padX = land ? 20 : 26;
+    const innerW = cw - padX * 2;
+    const rowH = land ? 36 : Math.round(54 * ds);
+    const rowGap = land ? 8 : 12;
+    const btnH = land ? 36 : Math.round(54 * ds);
+    const subH = land ? 32 : Math.round(46 * ds);
+    const headH = land ? 36 : Math.round(52 * ds);
+    const ch = (land ? 16 : 26) + headH + rowH * 3 + rowGap * 2 + (land ? 14 : 22) + btnH + (land ? 8 : 12) + subH + (land ? 14 : 24);
+    const cx = (W - cw) * 0.5;
+    const cy = (H - ch) * 0.5;
+
+    ctx.save();
+    rr(ctx, cx, cy, cw, ch, land ? 16 : 22);
+    ctx.fillStyle = 'rgba(10,16,32,0.95)';
+    ctx.shadowColor = 'rgba(77,226,255,0.28)';
+    ctx.shadowBlur = 24;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = C.cyan;
+    ctx.stroke();
+
+    const diff = DIFFICULTIES[game.difficulty] || DIFFICULTIES.normal;
+    const titleY = cy + (land ? 26 : 38);
+    glowText(ctx, '暂停', cx + padX, titleY, `900 ${land ? 20 : Math.round(26 * ds)}px ${FONT}`, C.text, 'left', 10);
+    glowText(ctx, `${t('难度')}: ${t(diff.label)}`, cx + cw - padX, titleY, `700 ${land ? 12 : Math.round(14 * ds)}px ${FONT}`, diff.color, 'right');
+
+    const s = game.settings || { shake: 1, reduceFlash: false };
+    const shakeLabel = s.shake === 1 ? '高' : s.shake === 0.4 ? '低' : '关';
+    const flashLabel = s.reduceFlash ? '开启' : '关闭';
+    const soundLabel = game.audio.muted ? '关闭' : '开启';
+
+    const items = [
+      { id: 'opt_shake', label: '震屏强度', val: shakeLabel, active: s.shake > 0, col: C.cyan },
+      { id: 'opt_flash', label: '减弱闪光', val: flashLabel, active: s.reduceFlash, col: C.gold },
+      { id: 'mute', label: '声音', val: soundLabel, active: !game.audio.muted, col: C.green },
+    ];
+
+    let ry = cy + (land ? 16 : 26) + headH;
+    const lf = land ? 13 : Math.round(16 * ds);
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      rr(ctx, cx + padX, ry, innerW, rowH, 10);
+      ctx.fillStyle = 'rgba(18,28,50,0.88)';
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(77,226,255,0.28)';
+      ctx.stroke();
+
+      glowText(ctx, it.label, cx + padX + 14, ry + rowH * 0.5, `700 ${lf}px ${FONT}`, C.text, 'left');
+
+      const pw = land ? 68 : Math.round(88 * ds);
+      const ph = rowH - (land ? 10 : 14);
+      const px = cx + cw - padX - pw - 8;
+      const py = ry + (rowH - ph) * 0.5;
+      rr(ctx, px, py, pw, ph, ph * 0.5);
+      ctx.fillStyle = it.active ? 'rgba(30,72,110,0.75)' : 'rgba(24,26,38,0.85)';
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = it.active ? it.col : 'rgba(126,147,181,0.45)';
+      ctx.stroke();
+      glowText(ctx, it.val, px + pw * 0.5, py + ph * 0.5, `800 ${land ? 11.5 : Math.round(14 * ds)}px ${FONT}`, it.active ? it.col : C.dim, 'center');
+
+      this.taps.push({ x: cx + padX, y: ry, w: innerW, h: rowH, id: it.id });
+      ry += rowH + rowGap;
+    }
+
+    ry += (land ? 6 : 10);
+    this.button(cx + padX, ry, innerW, btnH, '继续游戏', C.cyan, 'resume', true);
+    ry += btnH + (land ? 8 : 12);
+    const halfW = (innerW - 10) * 0.5;
+    this.button(cx + padX, ry, halfW, subH, '重新开始', C.dim, 'restart', false, true);
+    this.button(cx + padX + halfW + 10, ry, halfW, subH, '返回主菜单', C.magenta, 'menu', false, true);
+    ctx.restore();
+  }
+
   // ---------------- 开始页 ----------------
   // 设计宽固定 600，高度随设备比例在 338~1300 之间变化：
   // 竖屏 = 封面铺满整屏 + 文案与按钮自下而上堆叠；横屏 = 左侧文案列 + 右侧封面卡。
@@ -1502,19 +1685,21 @@ export class HUD {
 
     const ctaH = clamp(H * 0.063, U(45), 96);
     const shopH = clamp(H * 0.042, U(33), 64);
+    const diffH = clamp(H * 0.030, Math.min(U(24), 42), 42);
     const btnW = Math.min(cw, 432);
     const shopY = dailyY - U(8) - shopH;
     const ctaY = shopY - U(8) - ctaH;
+    const diffY = ctaY - U(7) - diffH;
 
     const best = game.best;
     const bestF = Math.max(clamp(H * 0.0215, 11, 15), U(10.5));
-    const bestY = ctaY - Math.max(U(15), bestF * 1.5);
+    const bestY = diffY - Math.max(U(13), bestF * 1.35);
     const tagF = Math.max(clamp(H * 0.0235, 12, 18), U(12));
     const chipF = Math.max(clamp(H * 0.0205, 10.5, 14), U(10));
     const chipH = chipF * 2.25;
-    const tagY = bestY - Math.max(U(17), tagF * 1.45);
-    const chipsY = tagY - Math.max(U(18), chipF * 2.4) - chipH * 0.5;
-    const clusterTop = lite ? ctaY - (best && best.time > 0 ? U(26) : 0) : chipsY - chipH / 2;
+    const tagY = bestY - Math.max(U(16), tagF * 1.45);
+    const chipsY = tagY - Math.max(U(17), chipF * 2.3) - chipH * 0.5;
+    const clusterTop = lite ? diffY - (best && best.time > 0 ? U(24) : 0) : chipsY - chipH / 2;
 
     // —— 背景：封面占上方 74%，标题区压暗、内容区渐变压暗 ——
     const artH = Math.round(H * (lite ? 0.70 : 0.74));
@@ -1568,8 +1753,14 @@ export class HUD {
         W / 2, bestY, `700 ${bestF}px ${FONT}`, 'rgba(255,210,74,0.96)', 'center');
     }
 
-    this._ctaButton(W / 2 - btnW / 2, ctaY, btnW, ctaH, game);
-    this._shopButton(W / 2 - btnW / 2, shopY, btnW, shopH, game.meta.cores);
+    const bx0 = W / 2 - btnW / 2;
+    this._diffSelector(bx0, diffY, btnW, diffH, game.difficulty);
+    this._ctaButton(bx0, ctaY, btnW, ctaH, game);
+    const shopW = Math.round(btnW * 0.54);
+    const rushGap = 10;
+    const rushW = btnW - shopW - rushGap;
+    this._shopButton(bx0, shopY, shopW, shopH, game.meta.cores);
+    this._bossRushButton(bx0 + shopW + rushGap, shopY, rushW, shopH);
     this._drawDailyCard(game, (W - dailyW) / 2, dailyY, dailyW, { ds, lite });
 
     glowText(ctx, '顶部红条清空即通关 · 别停下', m, footY, `500 ${footF}px ${FONT}`, 'rgba(142,162,192,0.88)', 'left');
@@ -1633,38 +1824,40 @@ export class HUD {
     // 左列：品牌 / 标题 / 英文 / 标语 / 最佳 / 按钮群
     const colX = 30;
     const colW = posterX - colX - 16;
-    const brandF = clamp(H * 0.030, 9, 12.5);
-    const titleF = clamp(H * 0.120, 24, 42);
-    const enF = clamp(H * 0.026, 8, 11);
-    const tagF = clamp(H * 0.031, 9.5, 13);
-    const bestF = clamp(H * 0.028, 9, 12);
+    const brandF = clamp(H * 0.028, 9, 12);
+    const titleF = clamp(H * 0.105, 22, 36);
+    const enF = clamp(H * 0.025, 8, 10.5);
+    const tagF = clamp(H * 0.029, 9, 12);
+    const bestF = clamp(H * 0.026, 8.5, 11.5);
 
-    let cy = m + brandF * 1.1;
+    let cy = m + brandF * 0.8;
     spaced(ctx, '3D TOP-DOWN SURVIVORS', colX, cy, `700 ${brandF}px ${FONT}`, 'rgba(77,226,255,0.80)', brandF * 0.22, 'left', 10);
-    cy += brandF * 1.7 + titleF * 0.5;
+    cy += brandF * 1.2 + titleF * 0.5;
     this._titleBlock(colX, cy, titleF, 'left', colW);
     if (I18N.lang !== 'en') {
-      cy += titleF * 0.56 + enF * 0.8;
+      cy += titleF * 0.50 + enF * 0.65;
       spaced(ctx, META.en, colX, cy, `700 ${enF}px ${FONT}`, 'rgba(123,233,255,0.90)', enF * 0.38, 'left', 8);
-      cy += enF * 1.9 + tagF * 0.9;
+      cy += enF * 1.35 + tagF * 0.75;
     } else {
-      cy += titleF * 0.72 + tagF * 0.9;
+      cy += titleF * 0.65 + tagF * 0.75;
     }
-    const tagLines = wrapText(ctx, META.tagline, colX, cy, colW, tagF * 1.35, `500 ${tagF}px ${FONT}`, 'rgba(212,230,255,0.78)', 'left');
+    const tagLines = wrapText(ctx, META.tagline, colX, cy, colW, tagF * 1.28, `500 ${tagF}px ${FONT}`, 'rgba(212,230,255,0.78)', 'left');
 
-    const footF = clamp(H * 0.028, 9, 12);
-    const footY = H - Math.max(15, H * 0.042);
+    const footF = clamp(H * 0.026, 8.5, 11.5);
+    const footY = H - Math.max(14, H * 0.038);
     const dailyH = this._dailyHeight(game, { land: true });
-    const dailyY = footY - footF - 8 - dailyH;
-    const ctaH = clamp(H * 0.115, 32, 46);
-    const shopH = clamp(H * 0.088, 25, 34);
-    const shopY = dailyY - 6 - shopH;
-    const ctaY = shopY - 6 - ctaH;
+    const dailyY = footY - footF - 6 - dailyH;
+    const shopH = clamp(H * 0.078, 22, 30);
+    const shopY = dailyY - 5 - shopH;
+    const ctaH = clamp(H * 0.100, 28, 42);
+    const ctaY = shopY - 5 - ctaH;
+    const diffH = clamp(H * 0.064, 19, 24);
+    const diffY = ctaY - 5 - diffH;
 
     const best = game.best;
-    const bestY = ctaY - 14;
-    const tagBottom = cy + tagF * 1.35 * (tagLines - 1) + tagF * 0.9;
-    if (best && best.time > 0 && bestY - tagBottom > 16) {
+    const bestY = diffY - 10;
+    const tagBottom = cy + tagF * 1.28 * (tagLines - 1) + tagF * 0.85;
+    if (best && best.time > 0 && bestY - tagBottom > 12) {
       glowText(ctx, t('◆ 最佳 ') + fmtTime(best.time) + t(' · 击杀 ') + fmtNum(best.kills), colX, bestY, `700 ${bestF}px ${FONT}`, 'rgba(255,210,74,0.92)', 'left', 6);
     }
 
@@ -1673,14 +1866,78 @@ export class HUD {
     lg.addColorStop(0, 'rgba(77,226,255,0.42)');
     lg.addColorStop(1, 'rgba(77,226,255,0)');
     ctx.fillStyle = lg;
-    ctx.fillRect(colX, ctaY - 9, colW, 1);
+    ctx.fillRect(colX, diffY - 4, colW, 1);
 
+    this._diffSelector(colX, diffY, colW, diffH, game.difficulty);
     this._ctaButton(colX, ctaY, colW, ctaH, game);
-    this._shopButton(colX, shopY, colW, shopH, game.meta.cores);
+    const shopW = Math.round(colW * 0.54);
+    const rushGap = 8;
+    const rushW = colW - shopW - rushGap;
+    this._shopButton(colX, shopY, shopW, shopH, game.meta.cores);
+    this._bossRushButton(colX + shopW + rushGap, shopY, rushW, shopH);
     this._drawDailyCard(game, colX, dailyY, colW, { land: true });
 
     glowText(ctx, '顶部红条清空即通关 · 别停下', colX, footY, `500 ${footF}px ${FONT}`, 'rgba(160,180,210,0.92)', 'left');
     glowText(ctx, '封面 · Meshy AI · CC BY 4.0', colX + colW, footY, `400 ${footF * 0.92}px ${FONT}`, 'rgba(122,140,168,0.75)', 'right');
+  }
+
+  _diffSelector(x, y, w, h, curKey) {
+    const ctx = this.ctx;
+    const gap = 6;
+    const sw = (w - gap * (DIFF_ORDER.length - 1)) / DIFF_ORDER.length;
+    ctx.save();
+    for (let i = 0; i < DIFF_ORDER.length; i++) {
+      const k = DIFF_ORDER[i];
+      const cfg = DIFFICULTIES[k];
+      const active = k === curKey;
+      const sx = x + i * (sw + gap);
+      rr(ctx, sx, y, sw, h, h * 0.45);
+      ctx.fillStyle = active ? 'rgba(20,34,58,0.96)' : 'rgba(10,14,26,0.78)';
+      if (active) {
+        ctx.shadowColor = cfg.color;
+        ctx.shadowBlur = 10;
+      }
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = active ? 1.8 : 1;
+      ctx.strokeStyle = active ? cfg.color : 'rgba(126,147,181,0.32)';
+      ctx.stroke();
+
+      const label = cfg.coreMul > 1 ? `${t(cfg.label)} ×${cfg.coreMul}` : t(cfg.label);
+      let f = clamp(h * 0.46, 9, 15);
+      ctx.font = `800 ${f}px ${FONT}`;
+      while (f > 7.5 && ctx.measureText(label).width > sw - 10) {
+        f -= 0.5;
+        ctx.font = `800 ${f}px ${FONT}`;
+      }
+      glowText(ctx, label, sx + sw * 0.5, y + h * 0.5, `800 ${f}px ${FONT}`, active ? cfg.color : C.dim, 'center', active ? 6 : 0);
+      this.taps.push({ x: sx, y, w: sw, h, id: `diff_${k}` });
+    }
+    ctx.restore();
+  }
+
+  _bossRushButton(x, y, w, h) {
+    const ctx = this.ctx;
+    ctx.save();
+    rr(ctx, x, y, w, h, h / 2);
+    const g = ctx.createLinearGradient(x, y, x + w, y + h);
+    g.addColorStop(0, 'rgba(72,14,42,0.94)');
+    g.addColorStop(1, 'rgba(36,8,28,0.94)');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,79,176,0.82)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    const label = t('BOSS 挑战');
+    let f = clamp(h * 0.42, 9.5, 18);
+    ctx.font = `800 ${f}px ${FONT}`;
+    while (f > 8 && ctx.measureText(label).width > w - 12) {
+      f -= 0.5;
+      ctx.font = `800 ${f}px ${FONT}`;
+    }
+    glowText(ctx, label, x + w / 2, y + h / 2, `800 ${f}px ${FONT}`, '#FF8AC8', 'center', 6);
+    ctx.restore();
+    this.taps.push({ x, y, w, h, id: 'start_bossrush' });
   }
 
   /** 主标题：白→淡青渐变 + 双层青光 + 品红下划线 */
@@ -1808,8 +2065,14 @@ export class HUD {
     ctx.strokeStyle = 'rgba(255,210,74,0.72)';
     ctx.lineWidth = 1.6;
     ctx.stroke();
-    const f = clamp(h * 0.42, 11, 19);
-    spaced(ctx, t('强化 · 晶核 ') + cores, x + w / 2, y + h / 2, `800 ${f}px ${FONT}`, 'rgba(255,224,140,0.96)', f * 0.06, 'center', 6);
+    const label = t('强化 · 晶核 ') + cores;
+    let f = clamp(h * 0.42, 9.5, 19);
+    ctx.font = `800 ${f}px ${FONT}`;
+    while (f > 7.5 && ctx.measureText(label).width > w - 16) {
+      f -= 0.5;
+      ctx.font = `800 ${f}px ${FONT}`;
+    }
+    spaced(ctx, label, x + w / 2, y + h / 2, `800 ${f}px ${FONT}`, 'rgba(255,224,140,0.96)', f * 0.04, 'center', 6);
     ctx.restore();
     this.taps.push({ x, y, w, h, id: 'shop' });
   }
@@ -2045,13 +2308,15 @@ export class HUD {
     const ctx = this.ctx;
     const W = this.LW, H = this.LH;
     const land = this.land;
+    const isRush = game.mode === 'bossrush';
+    const diff = DIFFICULTIES[game.difficulty] || DIFFICULTIES.normal;
     ctx.fillStyle = 'rgba(3,6,14,0.90)';
     ctx.fillRect(0, 0, W, H);
 
     const titleColor = win ? C.gold : C.magenta;
     const tcx = land ? W * 0.265 : W / 2;
-    glowText(ctx, win ? 'SURVIVED' : 'YOU DIED', tcx, H * (land ? 0.065 : 0.055), `900 ${clamp(H * 0.026, 11, 20)}px ${FONT}`, C.dim, 'center', 10);
-    glowText(ctx, win ? '通 关' : '被 围 剿', tcx, H * (land ? 0.13 : 0.105), `900 ${clamp(H * 0.068, 24, 58)}px ${FONT}`, win ? titleColor : '#FF6B8A', 'center', 34);
+    glowText(ctx, isRush ? 'BOSS RUSH' : (win ? 'SURVIVED' : 'YOU DIED'), tcx, H * (land ? 0.065 : 0.055), `900 ${clamp(H * 0.026, 11, 20)}px ${FONT}`, C.dim, 'center', 10);
+    glowText(ctx, isRush ? (win ? 'BOSS 挑战通关' : '挑战失败') : (win ? '通 关' : '被 围 剿'), tcx, H * (land ? 0.13 : 0.105), `900 ${clamp(H * 0.062, 22, 54)}px ${FONT}`, win ? titleColor : '#FF6B8A', 'center', 34);
 
     const px = land ? 36 : 60;
     const pw = land ? W * 0.43 : W - 120;
@@ -2063,17 +2328,24 @@ export class HUD {
     ctx.strokeStyle = C.line;
     ctx.lineWidth = 1;
     ctx.stroke();
-    const rows = [
-      ['存活时间', fmtTime(game.stats.time)],
-      ['击杀数', fmtNum(game.stats.kills)],
-      ['等级', String(game.level)],
-      ['最高连击', String(game.stats.maxCombo)],
+
+    const bestRush = (game.best && game.best.bossRush && game.best.bossRush[game.difficulty]) || 0;
+    const rows = isRush ? [
+      ['通关时间', fmtTime(game.stats.time) + (game.newRecord ? '  ' + t('新纪录！') : ''), game.newRecord ? C.gold : C.text],
+      ['最佳纪录', bestRush > 0 ? fmtTime(bestRush) : '--:--', C.text],
+      ['击败 BOSS', `${game.runBosses}/${BOSS_RUSH.waves.length}`, C.text],
+      ['难度', t(diff.label), diff.color],
+    ] : [
+      ['存活时间', fmtTime(game.stats.time), C.text],
+      ['击杀数', fmtNum(game.stats.kills), C.text],
+      ['等级', String(game.level), C.text],
+      ['最高连击', String(game.stats.maxCombo), C.text],
     ];
     const rowGap = ph / 4.3;
     for (let i = 0; i < rows.length; i++) {
       const y = py + ph * 0.16 + i * rowGap;
       glowText(ctx, rows[i][0], px + 22, y, `600 ${clamp(H * 0.025, 11, 20)}px ${FONT}`, C.dim, 'left');
-      glowText(ctx, rows[i][1], px + pw - 22, y, `900 ${clamp(H * 0.034, 13, 28)}px ${FONT}`, C.text, 'right');
+      glowText(ctx, rows[i][1], px + pw - 22, y, `900 ${clamp(H * 0.032, 12, 26)}px ${FONT}`, rows[i][2], 'right');
     }
 
     // 晶核奖励（本局）
@@ -2082,8 +2354,9 @@ export class HUD {
     if (aw) {
       const ax = land ? px + pw / 2 : W / 2;
       const y1 = py + ph + (land ? 18 : 28);
-      glowText(ctx, '+' + aw.total + ' ' + t('晶核'), ax, y1, `900 ${clamp(H * 0.032, 14, 30)}px ${FONT}`, C.gold, 'center', 14);
       const p = aw.parts;
+      const mulTag = (p && p.mul > 1) ? ` (×${p.mul})` : '';
+      glowText(ctx, '+' + aw.total + ' ' + t('晶核') + mulTag, ax, y1, `900 ${clamp(H * 0.032, 14, 30)}px ${FONT}`, C.gold, 'center', 14);
       const line = `${t('击杀')} +${p.kills}   ${t('存活')} +${p.secs}   ${t('BOSS')} +${p.boss}   ${t('通关')} +${p.win}`;
       glowText(ctx, line, ax, y1 + (land ? 15 : 26), `500 ${clamp(H * 0.020, 9, 15)}px ${FONT}`, C.dim, 'center');
       awardBottom = y1 + (land ? 28 : 44);
@@ -2098,32 +2371,41 @@ export class HUD {
     // 按钮区（竖屏放在每日任务下方；横屏右列堆叠）
     const bw = land ? W * 0.44 : W - 120;
     const bx = land ? W * 0.515 : 60;
-    const bh = land ? clamp(H * 0.118, 32, 50) : clamp(H * 0.052, 48, 60);
-    const gap = land ? 7 : 10;
+    const bh = land ? clamp(H * 0.102, 26, 40) : clamp(H * 0.048, 44, 56);
+    const gap = land ? 6 : 9;
     const build = this.buildText(game);
-    let by = land ? H * 0.16 : dailyY + dailyH + (build ? 44 : 20);
+    let by = land ? H * 0.12 : dailyY + dailyH + (build ? 44 : 20);
     if (!land && build) {
       glowText(ctx, build, W / 2, dailyY + dailyH + 22, `500 ${clamp(H * 0.021, 11, 18)}px ${FONT}`, C.cyanDim);
     }
 
     if (win) {
-      this.button(bx, by, bw, bh, '继续无尽模式', C.gold, 'endless', true);
-      by += bh + gap;
-    } else if (game.reviveLeft > 0) {
-      this.button(bx, by, bw, bh, '看广告复活', C.magenta, 'revive', true);
-      by += bh + gap;
-    }
-    this.button(bx, by, bw, bh, win ? '再来一局' : '重新开始', C.cyan, 'restart', false);
-    by += bh + gap;
-    if (aw && aw.total > 0) {
-      if (game.runDoubled || aw.total - (game.runDoubledAmt || 0) <= 0) {
-        this.button(bx, by, bw, bh * 0.84, '晶核已翻倍', 'rgba(255,210,74,0.5)', 'doubled', false, true);
+      if (isRush) {
+        this.button(bx, by, bw, bh, '再来一局', C.gold, 'restart', true);
       } else {
-        this.button(bx, by, bw, bh * 0.84, '看广告 晶核翻倍', 'rgba(255,210,74,0.9)', 'double', false, true);
+        this.button(bx, by, bw, bh, '继续无尽模式', C.gold, 'endless', true);
+        by += bh + gap;
+        this.button(bx, by, bw, bh, '再来一局', C.cyan, 'restart', false);
       }
-      by += bh * 0.84 + gap;
+      by += bh + gap;
+    } else {
+      if (game.reviveLeft > 0) {
+        this.button(bx, by, bw, bh, '看广告复活', C.magenta, 'revive', true);
+        by += bh + gap;
+      }
+      this.button(bx, by, bw, bh, '重新开始', C.cyan, 'restart', false);
+      by += bh + gap;
     }
-    const shH = land ? clamp(H * 0.105, 28, 46) : clamp(H * 0.046, 44, 54);
+    if (aw && aw.total > 0) {
+      const dblH = Math.round(bh * 0.82);
+      if (game.runDoubled || aw.total - (game.runDoubledAmt || 0) <= 0) {
+        this.button(bx, by, bw, dblH, '晶核已翻倍', 'rgba(255,210,74,0.5)', 'doubled', false, true);
+      } else {
+        this.button(bx, by, bw, dblH, '看广告 晶核翻倍', 'rgba(255,210,74,0.9)', 'double', false, true);
+      }
+      by += dblH + gap;
+    }
+    const shH = land ? clamp(H * 0.088, 24, 36) : clamp(H * 0.044, 40, 50);
     const halfW = (bw - 10) * 0.5;
     const canUp = game.meta.affordableCount();
     const shopLabel = canUp > 0
@@ -2131,9 +2413,14 @@ export class HUD {
       : `${t('强化商店')} (${game.meta.cores})`;
     this.button(bx, by, halfW, shH, shopLabel, canUp > 0 ? C.gold : 'rgba(185,140,255,0.9)', 'shop', canUp > 0, true);
     this.button(bx + halfW + 10, by, halfW, shH, '分享战绩', 'rgba(255,210,74,0.8)', 'share', false, true);
+    by += shH + gap;
+
+    const subH = Math.round(shH * 0.84);
+    this.button(bx, by, halfW, subH, t('难度：') + t(diff.label), diff.color, 'diff_cycle', false, true);
+    this.button(bx + halfW + 10, by, halfW, subH, isRush ? '标准模式' : 'BOSS 挑战', isRush ? C.cyan : '#FF8AC8', isRush ? 'start_standard' : 'start_bossrush', false, true);
 
     if (land && build) {
-      wrapText(ctx, build, bx + bw / 2, by + shH + 18, bw, clamp(H * 0.028, 11, 20), `500 ${clamp(H * 0.022, 10, 17)}px ${FONT}`, C.cyanDim, 'center');
+      wrapText(ctx, build, bx + bw / 2, by + subH + 14, bw, clamp(H * 0.026, 10, 18), `500 ${clamp(H * 0.021, 9.5, 16)}px ${FONT}`, C.cyanDim, 'center');
     }
     if (!win && game.reviveLeft <= 0) {
       glowText(ctx, '（本局复活机会已用完）', land ? bx + bw / 2 : W / 2, H * 0.965, `500 ${clamp(H * 0.020, 10, 15)}px ${FONT}`, C.dim);
@@ -2159,7 +2446,14 @@ export class HUD {
     ctx.lineWidth = 2;
     ctx.strokeStyle = color;
     ctx.stroke();
-    glowText(ctx, label, x + w / 2, y + h / 2, `900 ${small ? h * 0.34 : h * 0.36}px ${FONT}`, C.text, 'center', primary ? 16 : 0);
+    const txt = t(label);
+    let f = small ? h * 0.34 : h * 0.36;
+    ctx.font = `900 ${f}px ${FONT}`;
+    while (f > 7 && ctx.measureText(txt).width > w - 14) {
+      f -= 0.5;
+      ctx.font = `900 ${f}px ${FONT}`;
+    }
+    glowText(ctx, txt, x + w / 2, y + h / 2, `900 ${f}px ${FONT}`, C.text, 'center', primary ? 16 : 0);
     ctx.restore();
     this.taps.push({ x, y, w, h, id });
   }

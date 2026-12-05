@@ -516,6 +516,97 @@ export function slimArcTexture() {
   return _slimArcTex;
 }
 
+// 虚空之眼：外符文环 + 杏仁眼眶 + 虹膜 + 竖瞳
+let _eyeTex = null;
+export function eyeTexture() {
+  if (_eyeTex) return _eyeTex;
+  const S = 128, C = S / 2;
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const g = c.getContext('2d');
+
+  // 外层柔光 + 法阵圈
+  const rg = g.createRadialGradient(C, C, 6, C, C, 62);
+  rg.addColorStop(0, 'rgba(255,255,255,0.22)');
+  rg.addColorStop(0.6, 'rgba(255,255,255,0.08)');
+  rg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, S, S);
+
+  g.strokeStyle = 'rgba(255,255,255,0.55)';
+  g.lineWidth = 2;
+  g.beginPath(); g.arc(C, C, 56, 0, TAU); g.stroke();
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * TAU;
+    g.beginPath();
+    g.moveTo(C + Math.cos(a) * 51, C + Math.sin(a) * 51);
+    g.lineTo(C + Math.cos(a) * 59, C + Math.sin(a) * 59);
+    g.stroke();
+  }
+
+  // 杏仁眼眶
+  g.beginPath();
+  g.moveTo(14, C);
+  g.quadraticCurveTo(C, 22, 114, C);
+  g.quadraticCurveTo(C, 106, 14, C);
+  g.closePath();
+  g.fillStyle = 'rgba(255,255,255,0.22)';
+  g.fill();
+  g.lineWidth = 3.2;
+  g.strokeStyle = 'rgba(255,255,255,0.95)';
+  g.stroke();
+
+  // 虹膜外圈 + 竖瞳
+  g.beginPath(); g.arc(C, C, 18, 0, TAU);
+  g.fillStyle = 'rgba(255,255,255,0.85)';
+  g.fill();
+
+  g.beginPath();
+  g.moveTo(C, C - 16);
+  g.quadraticCurveTo(C + 7, C, C, C + 16);
+  g.quadraticCurveTo(C - 7, C, C, C - 16);
+  g.closePath();
+  g.fillStyle = 'rgba(10,4,20,0.95)';
+  g.fill();
+
+  // 高光点
+  g.beginPath(); g.arc(C - 6, C - 6, 3.2, 0, TAU);
+  g.fillStyle = 'rgba(255,255,255,1)';
+  g.fill();
+
+  _eyeTex = new THREE.CanvasTexture(c);
+  _eyeTex.colorSpace = THREE.SRGBColorSpace;
+  return _eyeTex;
+}
+
+// 刀光斩线：两端尖锐收窄、中心白热高亮的菱形光束
+let _slashTex = null;
+export function slashTexture() {
+  if (_slashTex) return _slashTex;
+  const W = 128, H = 32;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const img = g.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    const v = Math.abs(y / (H - 1) * 2 - 1);
+    for (let x = 0; x < W; x++) {
+      const u = Math.abs(x / (W - 1) * 2 - 1);
+      const half = Math.max(0.05, 1 - u * u);
+      const d = v / half;
+      let a = d >= 1 ? 0 : Math.pow(1 - d, 2.0) * Math.pow(1 - u, 0.45);
+      if (d < 0.28) a = Math.min(1, a + (1 - u * u) * 0.45);
+      const i = (y * W + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+      img.data[i + 3] = Math.round(Math.min(1, a) * 255);
+    }
+  }
+  g.putImageData(img, 0, 0);
+  _slashTex = new THREE.CanvasTexture(c);
+  _slashTex.colorSpace = THREE.SRGBColorSpace;
+  return _slashTex;
+}
+
 // ---------- 粒子 ----------
 const P_CAP = 1100;
 
@@ -641,28 +732,61 @@ class Particles {
 // ---------- 伤害数字 ----------
 const DN_CAP = 28;
 
-function makeDigitTexture(text, color, crit) {
-  const fontSize = crit ? 54 : 44;
-  const pad = crit ? 22 : 14;
-  const label = crit ? text + '!' : text;
+function makeDigitTexture(text, color, crit, superCrit = false) {
+  const fontSize = superCrit ? 58 : crit ? 54 : 44;
+  const pad = superCrit ? 36 : crit ? 22 : 14;
+  const label = (crit && !String(text).endsWith('!')) ? text + '!' : text;
   const probe = document.createElement('canvas');
   const pg = probe.getContext('2d');
   const font = `900 ${fontSize}px "PingFang SC", "Arial Black", sans-serif`;
   pg.font = font;
   const tw = Math.ceil(pg.measureText(label).width);
   const c = document.createElement('canvas');
-  c.width = Math.min(320, tw + pad * 2);
-  c.height = crit ? 88 : 68;
+  c.width = Math.min(380, tw + pad * 2);
+  c.height = superCrit ? 116 : crit ? 88 : 68;
   const g = c.getContext('2d');
+  const cx = c.width / 2;
+  const cy = c.height / 2 + 2;
+
+  if (superCrit) {
+    const pts = 10;
+    const rx = c.width * 0.48;
+    const ry = c.height * 0.46;
+    g.save();
+    g.beginPath();
+    for (let i = 0; i < pts * 2; i++) {
+      const a = (i / (pts * 2)) * TAU - Math.PI * 0.1;
+      const k = i % 2 === 0 ? 1.0 : 0.56;
+      const px = cx + Math.cos(a) * rx * k;
+      const py = cy + Math.sin(a) * ry * k;
+      if (i === 0) g.moveTo(px, py);
+      else g.lineTo(px, py);
+    }
+    g.closePath();
+    g.lineWidth = 7;
+    g.lineJoin = 'round';
+    g.strokeStyle = 'rgba(8,4,16,0.94)';
+    g.stroke();
+    const bg = g.createRadialGradient(cx, cy, 4, cx, cy, Math.max(rx, ry));
+    bg.addColorStop(0, '#fff29c');
+    bg.addColorStop(0.55, '#ff4fb0');
+    bg.addColorStop(1, '#a01848');
+    g.fillStyle = bg;
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = 'rgba(255,255,255,0.85)';
+    g.stroke();
+    g.restore();
+  }
+
   g.font = font;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  const cy = c.height / 2 + 2;
   // 外黑描边：怪海里始终清晰
-  g.lineWidth = crit ? 11 : 7;
+  g.lineWidth = superCrit ? 12 : crit ? 11 : 7;
   g.lineJoin = 'round';
-  g.strokeStyle = 'rgba(0,0,0,0.9)';
-  g.strokeText(label, c.width / 2, cy);
+  g.strokeStyle = 'rgba(0,0,0,0.92)';
+  g.strokeText(label, cx, cy);
   if (crit) {
     const grad = g.createLinearGradient(0, 0, 0, c.height);
     grad.addColorStop(0, '#fff6c0');
@@ -672,11 +796,11 @@ function makeDigitTexture(text, color, crit) {
   } else {
     g.fillStyle = color;
   }
-  g.fillText(label, c.width / 2, cy);
+  g.fillText(label, cx, cy);
   if (crit) {
     g.lineWidth = 2;
     g.strokeStyle = 'rgba(255,255,255,0.9)';
-    g.strokeText(label, c.width / 2, cy);
+    g.strokeText(label, cx, cy);
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -702,38 +826,38 @@ class DamageNumbers {
     this.idx = 0;
   }
 
-  _tex(text, colorHex, crit) {
-    const key = text + '|' + colorHex + '|' + (crit ? 1 : 0);
+  _tex(text, colorHex, crit, superCrit = false) {
+    const key = text + '|' + colorHex + '|' + (crit ? 1 : 0) + '|' + (superCrit ? 1 : 0);
     let e = this.cache.get(key);
     if (e) return e;
-    if (this.cache.size > 120) {
+    if (this.cache.size > 140) {
       const first = this.cache.keys().next().value;
       this.cache.get(first).tex.dispose();
       this.cache.delete(first);
     }
-    e = makeDigitTexture(text, colorHex, crit);
+    e = makeDigitTexture(text, colorHex, crit, superCrit);
     this.cache.set(key, e);
     return e;
   }
 
-  spawn(x, y, z, text, colorHex = '#ffffff', scale = 1, crit = false) {
+  spawn(x, y, z, text, colorHex = '#ffffff', scale = 1, crit = false, superCrit = false) {
     const item = this.pool[this.idx];
     this.idx = (this.idx + 1) % DN_CAP;
-    const e = this._tex(text, colorHex, crit);
+    const e = this._tex(text, colorHex, crit, superCrit);
     item.sp.material.map = e.tex;
     item.sp.material.needsUpdate = true;
     item.sp.material.opacity = 1;
     item.sp.material.rotation = 0;
-    item.base = 0.74 * scale * (crit ? 1.35 : 1);
+    item.base = 0.74 * scale * (crit ? 1.35 : 1) * (superCrit ? 1.18 : 1);
     item.sp.scale.set(item.base * e.aspect * 0.35, item.base * 0.35, 1);
     item.sp.position.set(x + rand(-0.3, 0.3), y, z + rand(-0.3, 0.3));
     item.sp.visible = true;
-    item.life = crit ? 0.95 : 0.72;
+    item.life = superCrit ? 1.1 : crit ? 0.95 : 0.72;
     item.max = item.life;
-    item.vy = crit ? 3.6 : 2.7;
+    item.vy = superCrit ? 3.9 : crit ? 3.6 : 2.7;
     item.vx = rand(-1.0, 1.0);
     item.rot = rand(-0.18, 0.18);
-    item.crit = crit;
+    item.crit = crit || superCrit;
     item.aspect = e.aspect;
   }
 
@@ -841,17 +965,18 @@ class Flashes {
     this.idx = 0;
   }
 
-  spawn(x, y, z, color, size, life = 0.22) {
+  spawn(x, y, z, color, size, life = 0.22, maxOp = 0.95) {
     const it = this.pool[this.idx];
     this.idx = (this.idx + 1) % FLASH_CAP;
     it.sp.visible = true;
     it.sp.position.set(x, y, z);
     it.sp.material.color.setHex(color);
-    it.sp.material.opacity = 0.95;
+    it.sp.material.opacity = maxOp;
     it.sp.scale.setScalar(size * 0.5);
     it.life = life;
     it.max = life;
     it.size = size;
+    it.maxOp = maxOp;
   }
 
   update(dt) {
@@ -861,7 +986,7 @@ class Flashes {
       if (it.life <= 0) { it.sp.visible = false; continue; }
       const k = 1 - it.life / it.max;
       it.sp.scale.setScalar(it.size * (0.5 + k * 0.9));
-      it.sp.material.opacity = 0.95 * (1 - k);
+      it.sp.material.opacity = (it.maxOp || 0.95) * (1 - k);
     }
   }
 
@@ -965,6 +1090,98 @@ class Runes {
   clear() { for (const it of this.pool) { it.mesh.visible = false; it.life = 0; } }
 }
 
+// ---------- 战场焦痕池（陨石 / 核爆 / BOSS 砸地共用） ----------
+const SCORCH_CAP = 20;
+class Scorches {
+  constructor(scene) {
+    this.pool = [];
+    const geo = new THREE.PlaneGeometry(1, 1);
+    geo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < SCORCH_CAP; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: scorchTexture(), transparent: true, opacity: 0,
+        depthWrite: false, toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.visible = false;
+      mesh.renderOrder = 1;
+      scene.add(mesh);
+      this.pool.push({ mesh, life: 0, max: 1 });
+    }
+    this.idx = 0;
+  }
+  spawn(x, z, diameter, life = 5.0) {
+    const it = this.pool[this.idx];
+    this.idx = (this.idx + 1) % SCORCH_CAP;
+    it.mesh.visible = true;
+    it.mesh.position.set(x, 0.038, z);
+    it.mesh.rotation.y = rand(0, TAU);
+    it.mesh.scale.setScalar(diameter);
+    it.mesh.material.opacity = 0.78;
+    it.life = life;
+    it.max = life;
+  }
+  update(dt) {
+    for (const it of this.pool) {
+      if (!it.mesh.visible) continue;
+      it.life -= dt;
+      if (it.life <= 0) { it.mesh.visible = false; continue; }
+      const fadeWin = Math.min(1.5, it.max * 0.4);
+      it.mesh.material.opacity = it.life < fadeWin ? 0.78 * (it.life / fadeWin) : 0.78;
+    }
+  }
+  clear() { for (const it of this.pool) { it.mesh.visible = false; it.life = 0; } }
+}
+
+// ---------- 斩击光痕池（魔核斩断 / 领域斩击） ----------
+const SLASH_CAP = 12;
+class Slashes {
+  constructor(scene) {
+    this.pool = [];
+    const geo = new THREE.PlaneGeometry(1, 1);
+    geo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < SLASH_CAP; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: slashTexture(), color: 0xffffff, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.visible = false;
+      mesh.renderOrder = 9;
+      scene.add(mesh);
+      this.pool.push({ mesh, life: 0, max: 1, len: 6, wid: 0.4 });
+    }
+    this.idx = 0;
+  }
+  spawn(x, y, z, angle, length = 7.5, width = 0.38, color = 0xffe47a, life = 0.26) {
+    const it = this.pool[this.idx];
+    this.idx = (this.idx + 1) % SLASH_CAP;
+    it.mesh.visible = true;
+    it.mesh.position.set(x, y, z);
+    it.mesh.rotation.set(0, angle, 0);
+    it.mesh.material.color.setHex(color).multiplyScalar(1.4);
+    it.mesh.material.opacity = 1;
+    it.len = length;
+    it.wid = width;
+    it.life = life;
+    it.max = life;
+    it.mesh.scale.set(length * 0.85, 1, width * 1.4);
+  }
+  update(dt) {
+    for (const it of this.pool) {
+      if (!it.mesh.visible) continue;
+      it.life -= dt;
+      if (it.life <= 0) { it.mesh.visible = false; continue; }
+      const k = 1 - it.life / it.max;
+      const len = it.len * (0.85 + 0.35 * Math.min(1, k * 2.2));
+      const wid = it.wid * Math.max(0.08, 1.4 * (1 - k * 0.88));
+      it.mesh.scale.set(len, 1, wid);
+      it.mesh.material.opacity = Math.pow(1 - k, 1.15);
+    }
+  }
+  clear() { for (const it of this.pool) { it.mesh.visible = false; it.life = 0; } }
+}
+
 // ---------- FX 总控 ----------
 export class FX {
   constructor(scene) {
@@ -974,9 +1191,21 @@ export class FX {
     this.flashes = new Flashes(scene);
     this.sparks = new Sparks(scene);
     this.runes = new Runes(scene);
+    this.scorches = new Scorches(scene);
+    this.slashes = new Slashes(scene);
     this.hitstop = 0;
     this.hitstopCd = 0;
     this.shake = 0;
+    this.shakeScale = 1;
+    this.reduceFlash = false;
+  }
+
+  setSettings({ shakeScale, reduceFlash } = {}) {
+    if (shakeScale != null) {
+      this.shakeScale = Math.max(0, Math.min(1, +shakeScale || 0));
+      if (this.shakeScale <= 0) this.shake = 0;
+    }
+    if (reduceFlash != null) this.reduceFlash = !!reduceFlash;
   }
 
   /** 顿帧：命中/击杀时短暂"卡住"世界，是打击感的核心 */
@@ -987,7 +1216,8 @@ export class FX {
   }
 
   addShake(v) {
-    this.shake = Math.min(1.6, this.shake + v);
+    if (this.shakeScale <= 0) { this.shake = 0; return; }
+    this.shake = Math.min(1.6, this.shake + v * this.shakeScale);
   }
 
   burst(x, y, z, color, n, speed, gravity) {
@@ -1008,7 +1238,9 @@ export class FX {
   }
 
   flash(x, y, z, color, size, life) {
-    this.flashes.spawn(x, y, z, color, size, life);
+    const s = this.reduceFlash ? size * 0.65 : size;
+    const op = this.reduceFlash ? 0.38 : 0.95;
+    this.flashes.spawn(x, y, z, color, s, life, op);
   }
 
   /** 四角星芒硬闪 */
@@ -1021,21 +1253,33 @@ export class FX {
     this.runes.spawn(x, y, z, color, r0, r1, life, spin);
   }
 
-  number(x, y, z, text, color, scale, crit) {
-    this.dmg.spawn(x, y, z, text, color, scale, crit);
+  /** 战场焦痕 */
+  scorch(x, z, diameter, life = 5.0) {
+    this.scorches.spawn(x, z, diameter, life);
+  }
+
+  /** 斩击光痕 */
+  slash(x, y, z, angle, length, width, color, life) {
+    this.slashes.spawn(x, y, z, angle, length, width, color, life);
+  }
+
+  number(x, y, z, text, color, scale, crit, superCrit = false) {
+    this.dmg.spawn(x, y, z, text, color, scale, crit, superCrit);
   }
 
   update(dt, realDt) {
     this.hitstop = Math.max(0, this.hitstop - realDt);
     this.hitstopCd = Math.max(0, this.hitstopCd - realDt);
     this.shake *= Math.pow(0.0025, realDt);
-    if (this.shake < 0.002) this.shake = 0;
+    if (this.shake < 0.002 || this.shakeScale <= 0) this.shake = 0;
     this.particles.update(dt);
     this.dmg.update(realDt);
     this.rings.update(realDt);
     this.flashes.update(realDt);
     this.sparks.update(realDt);
     this.runes.update(realDt);
+    this.scorches.update(realDt);
+    this.slashes.update(realDt);
   }
 
   clear() {
@@ -1045,6 +1289,8 @@ export class FX {
     this.flashes.clear();
     this.sparks.clear();
     this.runes.clear();
+    this.scorches.clear();
+    this.slashes.clear();
     this.hitstop = 0;
     this.shake = 0;
   }

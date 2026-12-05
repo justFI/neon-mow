@@ -14,13 +14,15 @@ import { createPostFX } from './postfx.js';
 import { Scenery } from './scenery.js';
 import { Meta, META_KEY } from './meta.js';
 import {
-  CAMERA, RUN, PLAYER, DIRECTOR, LEVEL, ADS, SHARE, BOSS, THEMES,
+  CAMERA, RUN, PLAYER, DIRECTOR, LEVEL, ADS, SHARE, BOSS, THEMES, CRIT,
   ENEMY_TYPES, WEAPON_INFO, PASSIVES, POWERUPS, DASH,
-  WEAPON_PULSE, WEAPON_ORBIT, WEAPON_NOVA, WEAPON_BOLT, WEAPON_METEOR,
+  WEAPON_PULSE, WEAPON_ORBIT, WEAPON_NOVA, WEAPON_BOLT, WEAPON_METEOR, WEAPON_GAZE,
+  DIFFICULTIES, DIFF_ORDER, BOSS_RUSH,
 } from './config.js';
 import { clamp, rand, randInt, shuffle, fmtNum, TAU } from './util.js';
 
 const SAVE_KEY = 'neon_mow_best_v1';
+const SETTINGS_KEY = 'neon_mow_settings_v1';
 const RING_N = 48;
 const nowMs = () => (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
 // 出怪圈采样精度（48 个方向足够平滑）
@@ -113,7 +115,27 @@ export class Game {
     this.nextBomb = POWERUPS.bombEvery;
     this.dyingT = 0;
     this.tick = 0;
-    this.best = Platform.loadSave(SAVE_KEY) || { time: 0, kills: 0 };
+
+    const rawSav = Platform.loadSave(SAVE_KEY);
+    this.best = (rawSav && typeof rawSav === 'object')
+      ? { time: +rawSav.time || 0, kills: +rawSav.kills || 0, byDiff: rawSav.byDiff || {}, bossRush: rawSav.bossRush || {} }
+      : { time: 0, kills: 0, byDiff: {}, bossRush: {} };
+
+    const rawSet = Platform.loadSave(SETTINGS_KEY);
+    this.settings = (rawSet && typeof rawSet === 'object')
+      ? {
+          shake: rawSet.shake === 0 ? 0 : rawSet.shake === 0.4 ? 0.4 : 1,
+          reduceFlash: !!rawSet.reduceFlash,
+          difficulty: DIFFICULTIES[rawSet.difficulty] ? rawSet.difficulty : 'normal',
+        }
+      : { shake: 1, reduceFlash: false, difficulty: 'normal' };
+    this.fx.setSettings({ shakeScale: this.settings.shake, reduceFlash: this.settings.reduceFlash });
+
+    this.mode = 'standard';
+    this.difficulty = this.settings.difficulty;
+    this.bossRushIdx = 0;
+    this.bossRushWait = 0;
+    this.newRecord = false;
 
     this.stats = { kills: 0, spawned: 0, combo: 0, maxCombo: 0, comboTime: 0, time: 0 };
     this.reviveLeft = 1;
@@ -135,11 +157,37 @@ export class Game {
       const changed = cMeta && this.meta.mergeCloud(cMeta);
       const cBest = Platform.loadCloudSave(SAVE_KEY);
       if (cBest && typeof cBest === 'object') {
-        const b = this.best || { time: 0, kills: 0 };
+        const b = this.best || { time: 0, kills: 0, byDiff: {}, bossRush: {} };
         const nt = Math.max(b.time || 0, +cBest.time || 0);
         const nk = Math.max(b.kills || 0, +cBest.kills || 0);
-        if (nt !== b.time || nk !== b.kills) {
-          this.best = { time: nt, kills: nk };
+        let dirty = nt !== b.time || nk !== b.kills;
+        const byDiff = Object.assign({}, b.byDiff || {});
+        if (cBest.byDiff && typeof cBest.byDiff === 'object') {
+          for (const k in cBest.byDiff) {
+            const cb = cBest.byDiff[k];
+            const lb = byDiff[k];
+            if (cb && (!lb || (+cb.time || 0) > (+lb.time || 0) || (+cb.kills || 0) > (+lb.kills || 0))) {
+              byDiff[k] = {
+                time: Math.max(+cb.time || 0, lb ? +lb.time || 0 : 0),
+                kills: Math.max(+cb.kills || 0, lb ? +lb.kills || 0 : 0),
+              };
+              dirty = true;
+            }
+          }
+        }
+        const bossRush = Object.assign({}, b.bossRush || {});
+        if (cBest.bossRush && typeof cBest.bossRush === 'object') {
+          for (const k in cBest.bossRush) {
+            const ct = +cBest.bossRush[k] || 0;
+            const lt = +bossRush[k] || 0;
+            if (ct > 0 && (lt <= 0 || ct < lt)) {
+              bossRush[k] = ct;
+              dirty = true;
+            }
+          }
+        }
+        if (dirty) {
+          this.best = { time: nt, kills: nk, byDiff, bossRush };
           Platform.save(SAVE_KEY, this.best);
         }
       }
@@ -155,6 +203,15 @@ export class Game {
     this._camShake = { x: 0, y: 0 };
     this._fogTarget = new THREE.Color(0x16241c);
     this._fogFrenzy = new THREE.Color(0x1c0812);
+    this._groundBaseColor = new THREE.Color(0xd8f0e4);
+    this._envDim = 0;
+    this._envTint = new THREE.Color(0x16241c);
+    this._tmpFog = new THREE.Color();
+    this._envTintAmt = 0;
+    this._envDur = 0;
+    this._envBloomBoost = 0;
+    this._camCurLift = 0;
+    this._lastRingLift = 0;
     this.themeIdx = -1;
     this.bloomBase = 0.85;
     this._lastCritHaptic = 0;
@@ -219,20 +276,20 @@ export class Game {
     // 草地：three.js 程序化生成的可平铺贴图（tools/studio/gen-tiles）
     // groundGroup 按"一个纹理周期"吸附跟随，因此地面看起来无限延伸且不滑动
     // 三张主题地块共用同一套 repeat 标定，换章节只换 map + color，不重建网格
-    this.gridCell = 94 / 26;
+    this.gridCell = 120 / 32;
     this.groundTexs = {};
     for (const th of THEMES) {
       const tex = getTex(th.tile);
       if (!tex) continue;
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(26, 26);
+      tex.repeat.set(32, 32);
       this.groundTexs[th.tile] = tex;
     }
     const grass = getTex('tile-grass');
     this.groundMat = grass
       ? new THREE.MeshBasicMaterial({ map: grass, color: 0xbad39c, fog: true })
       : new THREE.MeshBasicMaterial({ color: 0x24402c, fog: true });
-    this.ground = new THREE.Mesh(new THREE.CircleGeometry(47, 56), this.groundMat);
+    this.ground = new THREE.Mesh(new THREE.CircleGeometry(60, 64), this.groundMat);
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.position.y = 0;
     this.groundGroup.add(this.ground);
@@ -251,11 +308,16 @@ export class Game {
       this.groundMat.map = tex;
       this.groundMat.needsUpdate = true;
     }
-    if (this.groundMat) this.groundMat.color.setHex(th.tint);
+    this._groundBaseColor.setHex(th.tint);
+    if (this.groundMat) this.groundMat.color.copy(this._groundBaseColor);
     this._fogTarget.setHex(th.fog);
     this.bloomBase = th.bloom;
     this.scenery.setTheme(th, instant);
     if (instant) {
+      this._envDim = 0;
+      this._envTintAmt = 0;
+      this._envDur = 0;
+      this._envBloomBoost = 0;
       this.scene.fog.color.copy(this._fogTarget);
       this.scene.background.copy(this._fogTarget);
       this.renderer.setClearColor(this._fogTarget, 1);
@@ -271,6 +333,66 @@ export class Game {
     this.fx.addHitstop(0.09);
     Platform.vibrate(90, true);
     this.audio.duck(0.45, 0.9);
+  }
+
+  /** 全局光影压暗与色温联动（BOSS 蓄力/大招/进化/黑洞时反差拉满） */
+  pulseEnv(dimAmt = 0.35, tintHex = 0x1e0628, dur = 0.65, bloomBoost = 0.45) {
+    const k = this.settings && this.settings.reduceFlash ? 0.55 : 1;
+    this._envDim = Math.max(this._envDim, clamp(dimAmt * k, 0, 0.72));
+    this._envTint.setHex(tintHex);
+    this._envTintAmt = Math.max(this._envTintAmt, clamp(0.72 * k, 0, 0.9));
+    this._envDur = Math.max(this._envDur, dur);
+    this._envBloomBoost = Math.max(this._envBloomBoost, bloomBoost * k);
+  }
+
+  _saveSettings() {
+    Platform.save(SETTINGS_KEY, this.settings);
+    this.fx.setSettings({ shakeScale: this.settings.shake, reduceFlash: this.settings.reduceFlash });
+  }
+
+  setDifficulty(key) {
+    if (!DIFFICULTIES[key]) return;
+    this.difficulty = key;
+    this.settings.difficulty = key;
+    this._saveSettings();
+    this.audio.play('click');
+    this.hud.dirty = true;
+  }
+
+  cycleDifficulty() {
+    const idx = DIFF_ORDER.indexOf(this.difficulty);
+    const next = DIFF_ORDER[(idx + 1) % DIFF_ORDER.length];
+    this.setDifficulty(next);
+  }
+
+  cycleShake() {
+    const cur = this.settings.shake;
+    this.settings.shake = cur === 1 ? 0.4 : cur === 0.4 ? 0 : 1;
+    this._saveSettings();
+    this.audio.play('click');
+    this.hud.dirty = true;
+  }
+
+  toggleReduceFlash() {
+    this.settings.reduceFlash = !this.settings.reduceFlash;
+    this._saveSettings();
+    this.audio.play('click');
+    this.hud.dirty = true;
+  }
+
+  togglePause() {
+    if (this.state === 'playing') {
+      this.state = 'paused';
+      this.joy.active = false;
+      Platform.gameplayStop();
+      this.audio.play('click');
+      this.hud.dirty = true;
+    } else if (this.state === 'paused') {
+      this.state = 'playing';
+      Platform.gameplayStart();
+      this.audio.play('click');
+      this.hud.dirty = true;
+    }
   }
 
   // ---------------- 输入 --------------
@@ -292,6 +414,9 @@ export class Game {
         if ((e.key === ' ' || k === 'shift') && !e.repeat && this.state === 'playing') {
           this._doDash();
         }
+        if ((e.key === 'Escape' || k === 'p') && !e.repeat && (this.state === 'playing' || this.state === 'paused')) {
+          this.togglePause();
+        }
       });
       window.addEventListener('keyup', (e) => { this.keys[e.key.toLowerCase()] = false; });
     }
@@ -301,15 +426,37 @@ export class Game {
     this.audio.resume();
     if (this.state === 'ready') {
       const t = this.hud.hitTest(x, y);
-      if (t === 'start') this._startRun();
+      if (t === 'start') this._startRun(false, { mode: 'standard' });
+      else if (t === 'start_bossrush') this._startRun(false, { mode: 'bossrush' });
+      else if (t && t.startsWith('diff_')) this.setDifficulty(t.slice(5));
       else if (t === 'shop') { this.audio.play('click'); this._shopReturn = 'ready'; this.state = 'shop'; this.hud.dirty = true; }
       else if (t && t.startsWith('claim')) this._claimDaily(parseInt(t.slice(5), 10));
+      return;
+    }
+    if (this.state === 'paused') {
+      const t = this.hud.hitTest(x, y);
+      if (t === 'resume') this.togglePause();
+      else if (t === 'restart') { this.audio.play('click'); this._startRun(false, { mode: this.mode }); }
+      else if (t === 'menu') {
+        this.audio.play('click');
+        this.audio.stopBGM();
+        Platform.gameplayStop();
+        this.boss = null;
+        this.hazards.reset();
+        this.enemies.clear();
+        this.weapons.reset();
+        this.state = 'ready';
+        this.hud.dirty = true;
+      }
+      else if (t === 'opt_shake') this.cycleShake();
+      else if (t === 'opt_flash') this.toggleReduceFlash();
+      else if (t === 'mute') { const m = this.audio.toggleMute(); this.hud.toast(m ? '已静音' : '声音开启'); this.hud.dirty = true; }
       return;
     }
     if (this.state === 'shop') {
       const t = this.hud.hitTest(x, y);
       if (t === 'back') { this.audio.play('click'); this.state = this._shopReturn || 'ready'; this.hud.dirty = true; }
-      else if (t === 'restart') { this.audio.play('click'); this._startRun(); }
+      else if (t === 'restart') { this.audio.play('click'); this._startRun(false, { mode: this.mode }); }
       else if (t && t.startsWith('buy')) this._buyUpgrade(UP_ORDER[parseInt(t.slice(3), 10)]);
       else if (t && t.startsWith('claim')) this._claimDaily(parseInt(t.slice(5), 10));
       return;
@@ -327,7 +474,10 @@ export class Game {
     if (this.state === 'dead' || this.state === 'win') {
       const t = this.hud.hitTest(x, y);
       if (!t) return;
-      if (t === 'restart') { this.audio.play('click'); this._startRun(); }
+      if (t === 'restart') { this.audio.play('click'); this._startRun(false, { mode: this.mode }); }
+      else if (t === 'start_bossrush') { this.audio.play('click'); this._startRun(false, { mode: 'bossrush' }); }
+      else if (t === 'start_standard') { this.audio.play('click'); this._startRun(false, { mode: 'standard' }); }
+      else if (t === 'diff_cycle') this.cycleDifficulty();
       else if (t === 'endless' && this.state === 'win') { this.audio.play('click'); this._continueEndless(); }
       else if (t === 'shop') { this.audio.play('click'); this._shopReturn = this.state; this.state = 'shop'; this.hud.dirty = true; }
       else if (t && t.startsWith('claim')) this._claimDaily(parseInt(t.slice(5), 10));
@@ -339,6 +489,10 @@ export class Game {
     }
     if (this.state === 'playing') {
       const t = this.hud.hitTest(x, y);
+      if (t === 'pause') {
+        this.togglePause();
+        return;
+      }
       if (t === 'mute') {
         const m = this.audio.toggleMute();
         this.hud.toast(m ? '已静音' : '声音开启');
@@ -393,19 +547,26 @@ export class Game {
   }
 
   // ---------------- 流程 --------------
-  _startRun(autoBoot = false) {
+  _startRun(autoBoot = false, opts = {}) {
     if (!autoBoot) this.audio.resume();
+    const mode = (opts && opts.mode) || 'standard';
+    this.mode = mode;
+    if (!DIFFICULTIES[this.difficulty]) this.difficulty = 'normal';
     this.player.reset();
     this.xpMul = this.meta.applyToPlayer(this.player);
     this.runBosses = 0;
     this.runSnap = null; this.runDoubledAmt = 0;
     this.runAward = null;
     this.runDoubled = false;
+    this.newRecord = false;
     this.player.wp.pulse = 1;
     this.enemies.clear();
     this.hazards.reset();
+    this.scenery.reset();
     this.bossIdx = 0;
     this.boss = null;
+    this.bossRushIdx = 0;
+    this.bossRushWait = 0;
     this.shamanT = 6;
     this.pickups.reset();
     this.weapons.reset();
@@ -416,7 +577,7 @@ export class Game {
     this.xp = 0;
     this.xpNeed = LEVEL.xpNeed(1);
     this.time = 0;
-    this.timeLeft = RUN.duration;
+    this.timeLeft = mode === 'bossrush' ? 0 : RUN.duration;
     this.endless = false;
     this.nextEndlessBoss = 0;
     this.endlessBossCount = 0;
@@ -431,6 +592,8 @@ export class Game {
     this.frenzyIdx = 0;
     this.spawnAcc = 0;
     this._ringT = 0;
+    this._camCurLift = 0;
+    this._lastRingLift = 0;
     this._recalcSpawnRing();
     this.reviveLeft = 1;
     this.dyingT = 0;
@@ -447,7 +610,23 @@ export class Game {
     this.joy.active = false;
     this.movedOnce = false;
     this.hud.dirty = true;
-    this.hud.toast('自动攻击已开启');
+
+    if (mode === 'bossrush') {
+      this.player.wp = { pulse: 6, orbit: 5, nova: 4, bolt: 5, meteor: 4, gaze: 4 };
+      for (const pk of ['dmg', 'dmg', 'rate', 'rate', 'speed', 'hp', 'magnet']) {
+        this.player.applyPassive(pk);
+      }
+      this.level = BOSS_RUSH.startLevel;
+      this.xp = 0;
+      this.xpNeed = LEVEL.xpNeed(this.level);
+      this.pendingCards = 0;
+      this.pickups.dropChest(2.4, 0);
+      this._spawnBoss(BOSS_RUSH.waves[0]);
+      this.bossRushIdx = 1;
+      this.hud.toast('BOSS 挑战开始 · 连破四王！');
+    } else {
+      this.hud.toast('自动攻击已开启');
+    }
   }
 
   addXp(v) {
@@ -488,12 +667,14 @@ export class Game {
     if (!o) return;
     if (o.kind === 'evo') {
       this.player.evolved[o.id] = true;
+      this.pulseEnv(0.35, 0x261a04, 0.55, 0.65);
     } else if (o.kind === 'new') {
       this.player.wp[o.id] = 1;
     } else if (o.kind === 'lv') {
       this.player.wp[o.id] = Math.min(WEAPON_INFO[o.id].max, this.player.wp[o.id] + 1);
     } else if (o.kind === 'passive') {
-      this.player.applyPassive(o.id);
+      const res = this.player.applyPassive(o.id);
+      if (res === 'dash_cap') this.hud.toast('疾行靴满级 · 闪现上限 +1！');
     } else if (o.kind === 'heal') {
       this.player.heal(this.player.maxHp * 0.35);
     }
@@ -559,7 +740,7 @@ export class Game {
       const info = WEAPON_INFO[id];
       const lv = p.wp[id];
       if (lv === 0) {
-        if (p.weaponCount() < 5) pool.push({ type: 'new', id, w: 1.0 });
+        if (p.weaponCount() < 6) pool.push({ type: 'new', id, w: 1.0 });
       } else if (lv < info.max) {
         pool.push({ type: 'lv', id, w: 1.5 });
       } else if (!p.evolved[id]) {
@@ -644,7 +825,7 @@ export class Game {
   }
 
   _diffText(id, from, to) {
-    const T = { pulse: WEAPON_PULSE, orbit: WEAPON_ORBIT, nova: WEAPON_NOVA, bolt: WEAPON_BOLT, meteor: WEAPON_METEOR };
+    const T = { pulse: WEAPON_PULSE, orbit: WEAPON_ORBIT, nova: WEAPON_NOVA, bolt: WEAPON_BOLT, meteor: WEAPON_METEOR, gaze: WEAPON_GAZE };
     const tbl = T[id];
     if (!tbl) return '';
     const a = tbl[from - 1];
@@ -657,7 +838,7 @@ export class Game {
     } else if (id === 'orbit') {
       if (a.n !== b.n) parts.push(`${t('刃数 ')}${a.n}→${b.n}`);
       if (a.r !== b.r) parts.push(`${t('范围 ')}${a.r}→${b.r}`);
-    } else if (id === 'nova') {
+    } else if (id === 'nova' || id === 'gaze') {
       if (a.r !== b.r) parts.push(`${t('范围 ')}${a.r}→${b.r}`);
     } else if (id === 'bolt') {
       if (a.chains !== b.chains) parts.push(`${t('跳跃 ')}${a.chains}→${b.chains}`);
@@ -698,15 +879,30 @@ export class Game {
       this.pickups.dropChest(e.x, e.z);
       this.pickups.dropHeart(e.x, e.z);
       this.fx.burst(e.x, 1.5, e.z, 0xffb03a, 60, 18, 16);
+      this.fx.scorch(e.x, e.z, 6.2, 6.0);
       this.fx.addShake(1.1);
       this.fx.addHitstop(0.22);
-      this.hud.toast('BOSS 击破！大量经验 + 宝箱');
       this.audio.play('nova');
       // 音乐落回普通/暴走层
       this.audio.setMood(this.frenzy > 0 ? 'frenzy' : 'calm');
       this.audio.duck(0.35, 1.0);
       Platform.vibrate(160, true);
       this.hud.dirty = true;
+
+      if (this.mode === 'bossrush') {
+        if (this.bossRushIdx >= BOSS_RUSH.waves.length) {
+          this.hud.toast('四王尽斩 · BOSS 挑战通关！');
+          this._win();
+          return;
+        }
+        this.bossRushWait = BOSS_RUSH.betweenSec;
+        this.player.heal(this.player.maxHp * 0.35);
+        this.pendingCards++;
+        this.hud.toast(t('第 ') + this.runBosses + t(' 王击破 · 生命回复！'));
+        if (this.state === 'playing' && this.pendingCards > 0) this._openLevelUp();
+      } else {
+        this.hud.toast('BOSS 击破！大量经验 + 宝箱');
+      }
     } else if (e.cfg.isElite) {
       this.pickups.dropXP(e.x, e.z, 6);
       this.pickups.dropChest(e.x, e.z);
@@ -727,9 +923,11 @@ export class Game {
   }
 
   showDamage(x, y, z, amount, color, scale, crit, e) {
+    let superCrit = false;
     if (e) {
       if (e._lastDmg != null) amount = e._lastDmg;
       crit = !!e._lastCrit;
+      superCrit = !!e._lastSuper;
       if (crit) {
         this.audio.play('crit');
         // 暴击震动：连击高时一秒好几次，节流到 0.35 秒一次，避免手麻
@@ -738,7 +936,7 @@ export class Game {
           this._lastCritHaptic = now;
           Platform.vibrate(18);
         }
-        this._dn(x, y, z, amount, color, scale, true);
+        this._dn(x, y, z, amount, color, scale, true, superCrit);
         return;
       }
       e._dAcc = (e._dAcc || 0) + amount;
@@ -747,10 +945,10 @@ export class Game {
       amount = e._dAcc;
       e._dAcc = 0;
     }
-    this._dn(x, y, z, amount, color, scale, !!crit);
+    this._dn(x, y, z, amount, color, scale, !!crit, superCrit);
   }
 
-  _dn(x, y, z, amount, color, scale, crit) {
+  _dn(x, y, z, amount, color, scale, crit, superCrit = false) {
     const v = amount >= 1000 ? `${(amount / 1000).toFixed(1)}k` : String(Math.round(amount));
     let s = scale || 1;
     if (!crit) {
@@ -760,13 +958,85 @@ export class Game {
       else s *= 0.9;
     }
     const col = crit ? '#ffffff' : (amount >= 100 ? '#ffd76a' : (color || '#ffffff'));
-    this.fx.number(x, y, z, v, col, s, crit);
+    this.fx.number(x, y, z, v, col, s, crit, superCrit);
+  }
+
+  _onCoreBroken(core, method) {
+    this.fx.addHitstop(0.16);
+    this.fx.addShake(0.55);
+    this.pulseEnv(0.45, 0x241604, 0.45, 0.75);
+    this.audio.play('parry');
+    this.audio.duck(0.55, 0.7);
+    Platform.vibrate(75, true);
+    if (method === 'parry') {
+      this.player.refundDash(1.0);
+      this.hud.toast('秘法斩断！魔核反击！', 1.2);
+    } else {
+      this.hud.toast('魔核击破！反制 BOSS！', 1.2);
+    }
+  }
+
+  _onCoreHitBoss(core) {
+    const b = core && core.boss;
+    if (!b || !b.alive) return;
+    const baseDmg = Math.max(120, Math.round((b.maxHp * BOSS.coreCounterPct) / CRIT.mul));
+    const died = this.enemies.damage(b, baseDmg, b.x, b.z, 1.0, true);
+    this.showDamage(b.x, b.size + 1.6, b.z, baseDmg * CRIT.mul, '#fff4a0', 1.55, true, b);
+    if (!died) {
+      b.stun = Math.max(b.stun || 0, BOSS.coreStun);
+      b.chargePending = false;
+      b.charging = 0;
+      b.chargeWarn = 0;
+      b.vulnT = Math.max(b.vulnT || 0, BOSS.coreVulnDur);
+      b.vulnMul = Math.max(b.vulnMul || 1, BOSS.coreVulnMul);
+    }
+    this.fx.scorch(b.x, b.z, 5.5, 5.0);
+    this.fx.ring(b.x, 0.25, b.z, 0x6ff8ff, 0.6, 5.2, 0.42);
+    this.fx.ring(b.x, 0.30, b.z, 0xffe47a, 0.4, 4.0, 0.34);
+    this.fx.burst(b.x, 1.4, b.z, 0xffe47a, 34, 15, 10);
+    this.fx.flash(b.x, 1.5, b.z, 0xffffff, 7.5, 0.28);
+    this.fx.addShake(0.95);
+    this.fx.addHitstop(0.14);
+    this.audio.play('nova');
+    Platform.vibrate(110, true);
+    this.hud.toast('BOSS 破防！伤害 ×1.5', 1.4);
+  }
+
+  _onPerfectDash(hx, hz) {
+    const p = this.player;
+    if (!p || p.dead || p.dashT <= 0 || p.dashPerfectUsed) return;
+    p.dashPerfectUsed = true;
+    p.refundDash(DASH.perfectRefund || 0.5);
+    this.fx.addHitstop(0.08);
+    this.fx.addShake(0.24);
+    this.fx.ring(p.x, 0.25, p.z, 0x7be9ff, 0.5, 4.2, 0.32);
+    this.fx.spark(p.x, 1.1, p.z, 0xffffff, 2.2, 0.24);
+    this.fx.burst(p.x, 0.9, p.z, 0x7be9ff, 14, 9, 4);
+    this.audio.play('parry');
+    this.weapons.fireDashCounter(p);
+    this.fx.number(p.x, 2.2, p.z, t('极限闪避!'), '#7be9ff', 1.1, true, true);
+    Platform.vibrate(35);
+    this.hud.dirty = true;
   }
 
   // ---------------- 波次导演 --------------
   _director(dt) {
     this.time += dt;
     this.stats.time = this.time;
+    if (this.mode === 'bossrush') {
+      this.timeLeft = 0;
+      this._ringT -= dt;
+      if (this._ringT <= 0) { this._ringT = 1.0; this._recalcSpawnRing(); }
+      if (!this.boss && this.bossRushIdx < BOSS_RUSH.waves.length) {
+        this.bossRushWait -= dt;
+        if (this.bossRushWait <= 0) {
+          const w = BOSS_RUSH.waves[this.bossRushIdx++];
+          if (w.theme != null && w.theme !== this.themeIdx) this._applyTheme(w.theme);
+          this._spawnBoss(w);
+        }
+      }
+      return;
+    }
     if (this.endless) {
       this.timeLeft = 0;
     } else {
@@ -918,6 +1188,9 @@ export class Game {
     this.audio.play('bomb');
     this.fx.addShake(1.0);
     this.fx.addHitstop(0.14);
+    this.pulseEnv(0.42, 0x260822, 0.65, 0.8);
+    this.fx.scorch(p.x, p.z, 10.5, 5.5);
+    if (this.scenery) this.scenery.damageArea(p.x, p.z, 16, this.fx, this.pickups, p, this.audio);
     this.fx.flash(p.x, 1.2, p.z, 0xfff4d0, 18, 0.38);
     this.fx.ring(p.x, 0.22, p.z, 0xff55cc, 0.6, 22, 0.65);
     this.fx.ring(p.x, 0.30, p.z, 0xffffff, 0.4, 16, 0.48);
@@ -976,31 +1249,43 @@ export class Game {
     const dist = this.spawnRing[idx] + rand(0.4, 7.5);
     const x = this.player.x + Math.cos(a) * dist;
     const z = this.player.z + Math.sin(a) * dist;
-    this.enemies.spawn(key, x, z, this._hpScale());
+    const diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.normal;
+    const e = this.enemies.spawn(key, x, z, this._hpScale() * diff.hpMul);
+    if (e) e.dmg = Math.round(e.dmg * diff.dmgMul);
   }
 
   _spawnBoss(w) {
     const a = rand(0, Math.PI * 2);
+    const diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.normal;
+    const baseHp = this.mode === 'bossrush' ? BOSS_RUSH.hpScaleBase : this._hpScale();
     const e = this.enemies.spawn(
       'boss',
       this.player.x + Math.cos(a) * 9,
       this.player.z + Math.sin(a) * 9,
-      this._hpScale() * w.hpMul,
+      baseHp * w.hpMul * diff.hpMul,
       w.size
     );
     if (!e) return;
+    e.dmg = Math.round(e.dmg * diff.dmgMul);
     e.spdRatio = w.speedRatio;
     e.bossName = w.name;
+    e.archetype = w.archetype || 'finale';
+    e.auraColor = w.auraColor || 0xff5a3c;
     e.bossPhase = 1;
     e.summonT = 2.2;
     e.volleyT = 3.0;
     e.chargeT = BOSS.chargeEvery;
+    e.shockT = 2.8;
+    e.fissureT = 3.2;
+    e.coreT = 5.5;
+    e.bhDone = false;
     e.charging = 0;
     e.chargeWarn = 0;
     e.chargePending = false;
     e.chargeAng = 0;
     e.speedMul = 1;
     this.boss = e;
+    this.pulseEnv(0.32, 0x24081e, 0.75, 0.55);
     this.hud.toast(t(w.name) + t(' 登场！'));
     this.audio.play('boss');
     // 音乐切到 boss 层（暗色低频脉冲 + 三全音持续音），并压一下 BGM 让轰鸣听得见
@@ -1018,13 +1303,24 @@ export class Game {
     if (!b) return;
     if (!b.alive) { this.boss = null; return; }
 
+    if (b.stun > 0) {
+      b.chargePending = false;
+      b.charging = 0;
+      b.chargeWarn = 0;
+      b.speedMul = 0;
+      return;
+    }
+
+    const diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.normal;
+    const dmgMul = diff.dmgMul;
     const ratio = b.hp / b.maxHp;
     const ph = ratio <= BOSS.phase3 ? 3 : ratio <= BOSS.phase2 ? 2 : 1;
     if (ph !== b.bossPhase) {
       b.bossPhase = ph;
       this.hud.toast(ph === 2 ? 'BOSS 狂暴 · 弹幕开始' : 'BOSS 濒死 · 全力冲撞');
       this.fx.addShake(0.6);
-      this.hazards.ring(b.x, b.z, BOSS.volleyCount + 6, BOSS.bulletSpeed, BOSS.bulletDmg, rand(0, 1));
+      this.pulseEnv(0.38, 0x2a0616, 0.75, 0.55);
+      this.hazards.ring(b.x, b.z, BOSS.volleyCount + 6, BOSS.bulletSpeed, Math.round(BOSS.bulletDmg * dmgMul), rand(0, 1));
       this.hud.dirty = true;
     }
 
@@ -1049,6 +1345,7 @@ export class Game {
       b.x += Math.cos(b.chargeAng) * chargeSpd * dt;
       b.z += Math.sin(b.chargeAng) * chargeSpd * dt;
       this.fx.trail(b.x + rand(-0.35, 0.35), 0.9, b.z + rand(-0.35, 0.35), 0xff3b5c, 0.26, 1.25);
+      if (this.scenery) this.scenery.damageArea(b.x, b.z, b.radius + 0.9, this.fx, this.pickups, this.player, this.audio);
     } else {
       b.speedMul = (ph === 3 ? 1.35 : ph === 2 ? 1.15 : 1) * catchUp;
     }
@@ -1061,10 +1358,11 @@ export class Game {
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2 + rand(0, 0.4);
         const r = 2.6 + rand(0, 1.2);
-        this.enemies.spawn(
+        const m = this.enemies.spawn(
           Math.random() < 0.35 ? 'runner' : 'chaser',
-          b.x + Math.cos(a) * r, b.z + Math.sin(a) * r, this._hpScale()
+          b.x + Math.cos(a) * r, b.z + Math.sin(a) * r, this._hpScale() * diff.hpMul
         );
+        if (m) m.dmg = Math.round(m.dmg * dmgMul);
       }
       this.fx.burst(b.x, 1.2, b.z, 0x9a5cff, 18, 8, 9);
     }
@@ -1074,10 +1372,11 @@ export class Game {
       b.volleyT -= dt;
       if (b.volleyT <= 0) {
         b.volleyT = BOSS.volleyEvery / (ph === 3 ? 1.5 : 1);
+        const bDmg = Math.round(BOSS.bulletDmg * dmgMul);
         this.hazards.ring(b.x, b.z, BOSS.volleyCount + (ph === 3 ? 6 : 0),
-          BOSS.bulletSpeed, BOSS.bulletDmg, rand(0, 1));
+          BOSS.bulletSpeed, bDmg, rand(0, 1));
         this.hazards.fan(b.x, b.z, this.player.x, this.player.z, 5, 0.7,
-          BOSS.bulletSpeed * 1.15, BOSS.bulletDmg);
+          BOSS.bulletSpeed * 1.15, bDmg);
         this.audio.play('bolt');
       }
     }
@@ -1095,20 +1394,64 @@ export class Game {
         this.hud.toast('BOSS 蓄力冲撞！');
       }
     }
+
+    // 原型特色招式：扩张震地环 / 裂地连爆 / 可斩断烈焰魔核 / 25% 血引力黑洞
+    const arch = b.archetype || 'finale';
+    if (arch === 'vanguard' || arch === 'abyss' || arch === 'finale') {
+      b.shockT -= dt;
+      if (b.shockT <= 0) {
+        b.shockT = BOSS.shockEvery / (ph === 3 ? 1.25 : 1);
+        this.hazards.shockwave(b.x, b.z, BOSS.shockMaxR, BOSS.shockSpeed, Math.round(BOSS.shockDmg * dmgMul), b.auraColor || 0xff6a2a);
+        this.fx.addShake(0.45);
+        this.audio.play('slam');
+        this.hud.toast('BOSS 震地冲击波！', 1.0);
+      }
+    }
+    if (arch === 'fury' || arch === 'finale') {
+      b.fissureT -= dt;
+      if (b.fissureT <= 0) {
+        b.fissureT = BOSS.fissureEvery / (ph === 3 ? 1.25 : 1);
+        const ang = Math.atan2(this.player.z - b.z, this.player.x - b.x);
+        this.hazards.fissureLine(b.x, b.z, ang, BOSS.fissureCount, BOSS.fissureStep, BOSS.fissureR, 0.55, 0.14, Math.round(BOSS.fissureDmg * dmgMul));
+        this.hud.toast('BOSS 释放裂地冲击！', 1.0);
+      }
+    }
+    if (ph >= 2 || arch === 'abyss' || arch === 'finale') {
+      b.coreT -= dt;
+      if (b.coreT <= 0 && this.hazards.getActiveCores().length === 0) {
+        b.coreT = BOSS.coreEvery;
+        const coreHp = Math.max(80, Math.round(b.maxHp * BOSS.coreHpPct));
+        this.hazards.solarCore(b.x, b.z, b, coreHp, BOSS.coreSpeed, BOSS.coreR, Math.round(BOSS.coreDmg * dmgMul), BOSS.coreBlastR);
+        this.pulseEnv(0.32, 0x261404, 0.55, 0.45);
+        this.audio.play('nova');
+        this.hud.toast('BOSS 召唤烈焰魔核！闪现可斩断', 1.4);
+      }
+    }
+    if ((arch === 'abyss' || arch === 'finale') && !b.bhDone && ratio <= BOSS.blackHoleAt) {
+      b.bhDone = true;
+      const bx = b.x + (this.player.x - b.x) * 0.45;
+      const bz = b.z + (this.player.z - b.z) * 0.45;
+      this.hazards.blackHole(bx, bz, BOSS.blackHolePullR, BOSS.blackHolePull, BOSS.blackHoleDur, BOSS.blackHoleBlastR, Math.round(BOSS.blackHoleDmg * dmgMul));
+      this.pulseEnv(0.55, 0x18042a, BOSS.blackHoleDur, 0.75);
+      this.audio.play('blackhole');
+      this.hud.toast('BOSS 释放引力黑洞！', 1.6);
+    }
   }
 
   _spawnEliteWave() {
     const n = DIRECTOR.eliteWaveCount;
+    const diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.normal;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + rand(0, 1);
       const dist = 15;
-      this.enemies.spawn(
+      const e = this.enemies.spawn(
         'elite',
         this.player.x + Math.cos(a) * dist,
         this.player.z + Math.sin(a) * dist,
-        this._hpScale() * 1.35,
+        this._hpScale() * 1.35 * diff.hpMul,
         1
       );
+      if (e) e.dmg = Math.round(e.dmg * diff.dmgMul);
     }
     this.hud.toast('精英怪来袭');
     this.fx.addShake(0.45);
@@ -1169,9 +1512,12 @@ export class Game {
 
   /** 一局结束只结算一次：发放晶核并推进每日任务（复活不结束本局，不重复发） */
   _settleRun(win) {
+    const diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.normal;
     const run = {
       kills: this.stats.kills, time: this.stats.time, bosses: this.runBosses,
       level: this.level, maxCombo: this.stats.maxCombo, win,
+      bossRush: this.mode === 'bossrush',
+      coreMul: diff.coreMul,
     };
     // 复活后再次结束：只补发差额（runSnap 为上次结算快照）
     this.runAward = this.meta.settle(run, this.runSnap);
@@ -1213,9 +1559,40 @@ export class Game {
   }
 
   _saveBest() {
-    const b = this.best || { time: 0, kills: 0 };
-    if (this.stats.time > b.time || this.stats.kills > b.kills) {
-      this.best = { time: Math.max(b.time, this.stats.time), kills: Math.max(b.kills, this.stats.kills) };
+    const prev = this.best || { time: 0, kills: 0, byDiff: {}, bossRush: {} };
+    const byDiff = Object.assign({}, prev.byDiff || {});
+    const bossRush = Object.assign({}, prev.bossRush || {});
+    let changed = false;
+    let time = prev.time || 0;
+    let kills = prev.kills || 0;
+
+    if (this.stats.time > time || this.stats.kills > kills) {
+      time = Math.max(time, this.stats.time);
+      kills = Math.max(kills, this.stats.kills);
+      changed = true;
+    }
+
+    const dk = this.difficulty || 'normal';
+    if (this.mode !== 'bossrush') {
+      const db = byDiff[dk];
+      if (!db || this.stats.time > (db.time || 0) || this.stats.kills > (db.kills || 0)) {
+        byDiff[dk] = {
+          time: Math.max(db ? (db.time || 0) : 0, this.stats.time),
+          kills: Math.max(db ? (db.kills || 0) : 0, this.stats.kills),
+        };
+        changed = true;
+      }
+    } else if (this.state === 'win') {
+      const cur = bossRush[dk];
+      if (!cur || this.stats.time < cur) {
+        bossRush[dk] = this.stats.time;
+        this.newRecord = true;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      this.best = { time, kills, byDiff, bossRush };
       Platform.save(SAVE_KEY, this.best);
     }
   }
@@ -1273,14 +1650,20 @@ export class Game {
       this.player.group.rotation.y = 0;
       this.fx.update(rawDt, rawDt);
       this._syncGround();
-      this._updateCamera(1);
+      this._updateCamera(1, rawDt);
+      return;
+    }
+
+    if (this.state === 'paused') {
+      this._syncGround();
+      this._updateCamera(0.2, rawDt);
       return;
     }
 
     if (this.state === 'dead' || this.state === 'win' || this.state === 'levelup') {
       this.fx.update(rawDt * 0.15, rawDt);
       this._syncGround();
-      this._updateCamera(0.4);
+      this._updateCamera(0.4, rawDt);
       return;
     }
 
@@ -1298,7 +1681,16 @@ export class Game {
       this.enemies.update(dt, this.player);
       this.weapons.update(dt, this.player);
       this.pickups.update(dt, this.player, this);
-      this.hazards.update(dt, this.player, () => this._onPlayerHit());
+      this.hazards.update(dt, this.player, () => this._onPlayerHit(), {
+        onPerfectDash: (hx, hz) => this._onPerfectDash(hx, hz),
+        onCoreBroken: (core, method) => this._onCoreBroken(core, method),
+        onCoreHitBoss: (core) => this._onCoreHitBoss(core),
+        fx: this.fx,
+        scenery: this.scenery,
+        enemies: this.enemies,
+        pickups: this.pickups,
+        audio: this.audio,
+      });
       this._updateBoss(dt);
 
       // 骷髅萨满：周期召唤小怪（优先清掉它们，否则怪海会滚雪球）
@@ -1307,13 +1699,15 @@ export class Game {
         this.shamanT = 6;
         const list = this.enemies.list;
         const n0 = list.length;
+        const diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.normal;
         let summoned = 0;
         for (let i = 0; i < n0 && summoned < 24; i++) {
           const e = list[i];
           if (!e.alive || !e.cfg.summon) continue;
           for (let k = 0; k < 3; k++) {
             const a = rand(0, Math.PI * 2);
-            this.enemies.spawn('chaser', e.x + Math.cos(a) * 1.8, e.z + Math.sin(a) * 1.8, this._hpScale());
+            const m = this.enemies.spawn('chaser', e.x + Math.cos(a) * 1.8, e.z + Math.sin(a) * 1.8, this._hpScale() * diff.hpMul);
+            if (m) m.dmg = Math.round(m.dmg * diff.dmgMul);
             summoned++;
           }
           this.fx.burst(e.x, 1, e.z, 0x7cff6a, 8, 5, 7);
@@ -1330,6 +1724,10 @@ export class Game {
           const dz = e.z - this.player.z;
           const rr2 = e.radius + PLAYER.radius;
           if (dx * dx + dz * dz < rr2 * rr2) {
+            if (this.player.dashT > 0) {
+              this._onPerfectDash(e.x, e.z);
+              continue;
+            }
             // 开局 40s 接触伤害渐变（55%→100%），前期更从容但不破坏割草自清理
             const early = 0.5 + 0.5 * Math.min(1, this.time / 80);
             if (this.player.hurt(e.dmg * early)) {
@@ -1357,7 +1755,7 @@ export class Game {
       this.fx.update(dt, rawDt);
       this.scenery.update(rawDt, this.player);
       this._syncGround();
-      this._updateCamera(1);
+      this._updateCamera(1, rawDt);
     }
   }
 
@@ -1371,37 +1769,86 @@ export class Game {
     );
   }
 
-  _updateCamera(k) {
+  _updateCamera(k, dt = 1 / 60) {
     const p = this.player;
     const shake = this.fx.shake * 0.55;
     const sx = shake > 0 ? rand(-shake, shake) : 0;
     const sz = shake > 0 ? rand(-shake, shake) : 0;
 
-    let targetX = p.x + sx;
-    let targetZ = p.z + CAMERA.back + sz;
-    let y = CAMERA.height;
+    // 环境光影压暗与色温衰减
+    if (this._envDur > 0) {
+      this._envDur = Math.max(0, this._envDur - dt);
+    } else {
+      const dec = Math.exp(-dt * 3.8);
+      this._envDim *= dec;
+      this._envTintAmt *= dec;
+      this._envBloomBoost *= dec;
+      if (this._envDim < 0.004) this._envDim = 0;
+      if (this._envTintAmt < 0.004) this._envTintAmt = 0;
+      if (this._envBloomBoost < 0.004) this._envBloomBoost = 0;
+    }
+    if (this.groundMat) {
+      this.groundMat.color.copy(this._groundBaseColor).multiplyScalar(1 - this._envDim);
+    }
 
-    if (this.state === 'ready' || this.state === 'shop') {
+    // 锁俯仰角动态景深拉远（黑洞 / BOSS / 暴走时扩大视野）
+    const isMenu = this.state === 'ready' || this.state === 'shop';
+    let wantLift = 0;
+    if (!isMenu) {
+      if (this.hazards && this.hazards.hasActiveBlackHole && this.hazards.hasActiveBlackHole()) wantLift = 3.8;
+      else if (this.boss && this.boss.alive) wantLift = 2.6;
+      else if (this.frenzy > 0) wantLift = 1.8;
+    }
+    this._camCurLift += (wantLift - this._camCurLift) * Math.min(1, dt * 3.2);
+    const lift = isMenu ? 0 : this._camCurLift;
+    const back = CAMERA.back + lift * (CAMERA.back / CAMERA.height);
+
+    let focusX = p.x;
+    let focusZ = p.z;
+    if (this.state === 'playing' && this.boss && this.boss.alive) {
+      const bdx = this.boss.x - p.x;
+      const bdz = this.boss.z - p.z;
+      const d = Math.hypot(bdx, bdz);
+      if (d > 0.01) {
+        const pull = Math.min(2.4, d * 0.12);
+        focusX += (bdx / d) * pull;
+        focusZ += (bdz / d) * pull;
+      }
+    }
+
+    let targetX = focusX + sx;
+    let targetZ = focusZ + back + sz;
+    let y = CAMERA.height + lift;
+
+    if (isMenu) {
       targetX = Math.sin(this.tick * 0.35) * 2.2;
       targetZ = Math.cos(this.tick * 0.35) * 2.6 + CAMERA.back;
       y = CAMERA.height + Math.sin(this.tick * 0.5) * 1.2;
     }
 
-    const lerpK = Math.min(1, k * 0.12 * 60 * (1 / 60) + 0.06);
-    this.camera.position.x += (targetX - this.camera.position.x) * Math.min(1, 0.12);
-    this.camera.position.z += (targetZ - this.camera.position.z) * Math.min(1, 0.12);
-    this.camera.position.y += (y - this.camera.position.y) * Math.min(1, 0.1);
-    this.camera.lookAt(this.camera.position.x, 0, this.camera.position.z - CAMERA.back);
+    const posAlpha = Math.min(1, 0.12 * Math.max(0.4, k));
+    this.camera.position.x += (targetX - this.camera.position.x) * posAlpha;
+    this.camera.position.z += (targetZ - this.camera.position.z) * posAlpha;
+    this.camera.position.y += (y - this.camera.position.y) * Math.min(1, 0.12);
+    const lookBack = isMenu ? CAMERA.back : this.camera.position.y * (CAMERA.back / CAMERA.height);
+    this.camera.lookAt(this.camera.position.x, 0, this.camera.position.z - lookBack);
 
-    // 暴走雾色（章节雾色由 _applyTheme 换，这里只做平滑跟随）
-    const target = this.frenzy > 0 ? this._fogFrenzy : this._fogTarget;
-    this.scene.fog.color.lerp(target, this.frenzy > 0 ? 0.06 : 0.10);
+    if (!isMenu && Math.abs(this._camCurLift - this._lastRingLift) > 0.6) {
+      this._lastRingLift = this._camCurLift;
+      this._recalcSpawnRing();
+    }
+
+    // 暴走 / 技能联动雾色（章节雾色由 _applyTheme 换，这里做平滑跟随）
+    const baseFog = this.frenzy > 0 ? this._fogFrenzy : this._fogTarget;
+    this._tmpFog.copy(baseFog);
+    if (this._envTintAmt > 0) this._tmpFog.lerp(this._envTint, this._envTintAmt);
+    this.scene.fog.color.lerp(this._tmpFog, this.frenzy > 0 ? 0.08 : 0.10);
     this.scene.background.copy(this.scene.fog.color);
     this.renderer.setClearColor(this.scene.fog.color, 1);
-    // 暴走时泛光增强，画面整体"烧起来"；章节越深，泛光基准越高
+    // 暴走 / 技能瞬时泛光增强
     if (this.post) {
-      const bs = this.frenzy > 0 ? this.bloomBase * 1.45 : this.bloomBase;
-      this.post.bloom.strength += (bs - this.post.bloom.strength) * 0.05;
+      const bs = (this.frenzy > 0 ? this.bloomBase * 1.45 : this.bloomBase) + this._envBloomBoost;
+      this.post.bloom.strength += (bs - this.post.bloom.strength) * 0.08;
     }
   }
 

@@ -30,6 +30,7 @@ export class EnemyManager {
     this.cap = DIRECTOR.concurrentCap;
     this.meshes = {};
     this._warnColor = new THREE.Color(2.0, 0.52, 0.35);
+    this._vulnColor = new THREE.Color(1.75, 0.95, 2.0);
     this._build();
 
     // 合批接地阴影层
@@ -138,6 +139,8 @@ export class EnemyManager {
       flipX: 1,
       flipTarget: 1,
       chargeWarn: 0,
+      vulnT: 0,
+      vulnMul: 1,
     };
     this.list.push(e);
     this.game.stats.spawned++;
@@ -145,14 +148,16 @@ export class EnemyManager {
   }
 
   /** @returns {boolean} 是否击杀 */
-  damage(e, amount, hitX = e.x, hitZ = e.z, critBonus = 0) {
+  damage(e, amount, hitX = e.x, hitZ = e.z, critBonus = 0, forceSuperCrit = false) {
     if (!e.alive) return false;
-    const crit = Math.random() < CRIT.chance + critBonus;
+    if (e.vulnT > 0) amount *= (e.vulnMul || 1.3);
+    const crit = forceSuperCrit || (Math.random() < CRIT.chance + critBonus);
     const final = crit ? amount * CRIT.mul : amount;
     e.hp -= final;
     e.flash = 0.08;
     e._lastCrit = crit;
     e._lastDmg = final;
+    e._lastSuper = !!(forceSuperCrit || (crit && final >= 350));
     if (crit) {
       const cy = e.y + e.size * 0.6;
       this.game.fx.flash(hitX, cy, hitZ, 0xfff2b0, 1.7, 0.18);
@@ -222,8 +227,11 @@ export class EnemyManager {
         this.shadowMesh.setMatrixAt(shIdx++, d.matrix);
       }
 
-      // 受击闪白 + 冲撞蓄力预警：实例色插值
+      // 受击闪白 + 冲撞蓄力预警 + 破防易伤：实例色插值
       this._c.copy(m.base);
+      if (e.vulnT > 0) {
+        this._c.lerp(this._vulnColor, 0.35 + 0.25 * Math.sin(e.age * 16));
+      }
       if (e.chargeWarn > 0) {
         const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(e.age * 24));
         this._c.lerp(this._warnColor, pulse);
@@ -246,7 +254,7 @@ export class EnemyManager {
     this.shadowMesh.count = shIdx;
     if (shIdx > 0) this.shadowMesh.instanceMatrix.needsUpdate = true;
 
-    // 精英光环
+    // 精英 / BOSS 光环
     for (let i = 0; i < this.list.length && glowUsed < this.eliteGlow.length; i++) {
       const e = this.list[i];
       if (!e.alive || !e.cfg.isElite) continue;
@@ -256,6 +264,7 @@ export class EnemyManager {
       const gs = e.cfg.isBoss ? 2.4 * e.size : 2.9;
       s.position.set(e.x, e.y + (e.cfg.isBoss ? 1.5 : 0.8), e.z);
       s.scale.set(gs * pulse, gs * pulse, 1);
+      s.material.color.setHex(e.cfg.isBoss && e.auraColor ? (e.vulnT > 0 ? 0x6ff8ff : e.auraColor) : 0xffc400);
       s.material.opacity = 0.42 + Math.sin(e.phase * 1.5) * 0.08;
     }
     for (let i = glowUsed; i < this.eliteGlow.length; i++) this.eliteGlow[i].visible = false;
@@ -277,6 +286,7 @@ export class EnemyManager {
       e.spin += e.spinSpd * dt;
       if (e.flash > 0) e.flash -= dt;
       if (e.stun > 0) e.stun -= dt;
+      if (e.vulnT > 0) e.vulnT = Math.max(0, e.vulnT - dt);
       if (e.chargeWarn > 0) e.chargeWarn = Math.max(0, e.chargeWarn - dt);
       // 伤害飘字合并窗口：0.16s 内同敌累计，窗口结束一次性跳出大数字
       if (e._dT > 0) {

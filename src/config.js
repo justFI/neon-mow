@@ -37,10 +37,13 @@ export const PLAYER = {
 };
 
 export const DASH = {
-  cd: 3.2,
+  cd: 2.8,
+  charges: 2,
+  maxChargesCap: 3,
   duration: 0.22,
   speedMul: 3.1,
-  invuln: 0.32,
+  invuln: 0.34,
+  perfectRefund: 0.5,
 };
 
 export const CAMERA = {
@@ -167,6 +170,17 @@ export const WEAPON_METEOR = [
   { dmg: 195, n: 4, r: 3.25, cd: 1.85, burnDmg: 46, burnDur: 3.6 },
 ];
 
+export const WEAPON_GAZE = [
+  { dmg: 18,  r: 2.50, cd: 3.20, beats: 3, slow: 1.6 },
+  { dmg: 24,  r: 2.70, cd: 3.05, beats: 3, slow: 1.7 },
+  { dmg: 31,  r: 2.90, cd: 2.90, beats: 3, slow: 1.8 },
+  { dmg: 40,  r: 3.10, cd: 2.75, beats: 3, slow: 1.9 },
+  { dmg: 51,  r: 3.30, cd: 2.60, beats: 3, slow: 2.0 },
+  { dmg: 64,  r: 3.55, cd: 2.45, beats: 3, slow: 2.15 },
+  { dmg: 80,  r: 3.75, cd: 2.30, beats: 3, slow: 2.25 },
+  { dmg: 100, r: 4.00, cd: 2.15, beats: 3, slow: 2.4 },
+];
+
 export const WEAPON_INFO = {
   pulse: {
     name: '脉冲枪', max: 8, color: 0x4de2ff,
@@ -192,6 +206,11 @@ export const WEAPON_INFO = {
     name: '秘法陨石', max: 8, color: 0xff6e3a,
     desc: '召唤陨石砸击怪群，留下持续灼烧火海。',
     evo: '末日流星', evoDesc: '陨石数量增加、范围扩大，熔岩火海附带减速。',
+  },
+  gaze: {
+    name: '虚空凝视', max: 8, color: 0xc46bff,
+    desc: '在怪群投下符文巨眼，按三拍节奏压制并减速敌人。',
+    evo: '深渊全视', evoDesc: '范围扩大、附加易伤 +30%，第三拍引力聚怪爆破。',
   },
 };
 
@@ -253,10 +272,10 @@ export const DIRECTOR = {
 // 到点登场，血量随时间与阶段倍数放大；三阶段会召唤、放弹幕、冲撞
 export const BOSS = {
   waves: [
-    { at: 70,  name: '恶魔领主 · 先锋', hpMul: 1.0, size: 2.1, speedRatio: 0.55 },
-    { at: 140, name: '恶魔领主 · 狂怒', hpMul: 1.8, size: 2.4, speedRatio: 0.58 },
-    { at: 210, name: '恶魔领主 · 深渊', hpMul: 3.0, size: 2.7, speedRatio: 0.60 },
-    { at: 272, name: '恶魔领主 · 终焉', hpMul: 4.6, size: 3.0, speedRatio: 0.62 },
+    { at: 70,  name: '恶魔领主 · 先锋', hpMul: 1.0, size: 2.1, speedRatio: 0.55, archetype: 'vanguard', auraColor: 0xff6a3d },
+    { at: 140, name: '恶魔领主 · 狂怒', hpMul: 1.8, size: 2.4, speedRatio: 0.58, archetype: 'fury',     auraColor: 0xffb830 },
+    { at: 210, name: '恶魔领主 · 深渊', hpMul: 3.0, size: 2.7, speedRatio: 0.60, archetype: 'abyss',    auraColor: 0xc860ff },
+    { at: 272, name: '恶魔领主 · 终焉', hpMul: 4.6, size: 3.0, speedRatio: 0.62, archetype: 'finale',   auraColor: 0xff2d7a },
   ],
   summonEvery: 5.5,   // 召唤小怪间隔
   summonCount: 10,
@@ -271,6 +290,32 @@ export const BOSS = {
   chargeSpeedMul: 2.6,
   chargeTime: 1.1,
   rewardXp: 200,
+  // 特色招式参数
+  shockEvery: 5.4,
+  shockMaxR: 13.5,
+  shockSpeed: 7.8,
+  shockDmg: 22,
+  fissureEvery: 5.2,
+  fissureCount: 5,
+  fissureStep: 2.5,
+  fissureR: 1.55,
+  fissureDmg: 22,
+  coreEvery: 8.5,
+  coreHpPct: 0.085,
+  coreSpeed: 3.4,
+  coreR: 0.95,
+  coreBlastR: 4.2,
+  coreDmg: 26,
+  coreCounterPct: 0.14,
+  coreStun: 3.0,
+  coreVulnDur: 4.5,
+  coreVulnMul: 1.5,
+  blackHoleAt: 0.25,
+  blackHolePullR: 13.5,
+  blackHolePull: 3.6,
+  blackHoleDur: 3.0,
+  blackHoleBlastR: 5.4,
+  blackHoleDmg: 32,
 };
 
 // ---------------- 场景主题：随 BOSS 波次推进 ----------------
@@ -338,3 +383,26 @@ export const DAILY = {
     { id: 'combo',       label: '最高连击', goal: 100, mode: 'max', stat: 'maxCombo' },
   ],
 };
+
+// ---------------- 难度分级 & BOSS 挑战模式 ----------------
+export const DIFFICULTIES = {
+  normal:    { key: 'normal',    label: '普通', hpMul: 1.0,  dmgMul: 1.0,  coreMul: 1.0, color: '#4DE2FF' },
+  hard:      { key: 'hard',      label: '困难', hpMul: 1.45, dmgMul: 1.35, coreMul: 1.4, color: '#FFB03A' },
+  nightmare: { key: 'nightmare', label: '噩梦', hpMul: 2.0,  dmgMul: 1.75, coreMul: 1.8, color: '#FF4FB0' },
+};
+export const DIFF_ORDER = ['normal', 'hard', 'nightmare'];
+
+export const BOSS_RUSH = {
+  startLevel: 16,
+  startCards: 2,
+  betweenSec: 2.5,
+  clearBonusCores: 50,
+  hpScaleBase: 1.9,
+  waves: [
+    { name: '恶魔领主 · 先锋', hpMul: 1.1,  size: 2.15, speedRatio: 0.56, archetype: 'vanguard', auraColor: 0xff6a3d, theme: 0 },
+    { name: '恶魔领主 · 狂怒', hpMul: 1.55, size: 2.4,  speedRatio: 0.58, archetype: 'fury',     auraColor: 0xffb830, theme: 1 },
+    { name: '恶魔领主 · 深渊', hpMul: 2.15, size: 2.7,  speedRatio: 0.60, archetype: 'abyss',    auraColor: 0xc860ff, theme: 2 },
+    { name: '恶魔领主 · 终焉', hpMul: 2.95, size: 3.0,  speedRatio: 0.62, archetype: 'finale',   auraColor: 0xff2d7a, theme: 3 },
+  ],
+};
+
