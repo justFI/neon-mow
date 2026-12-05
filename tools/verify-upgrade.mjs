@@ -654,8 +654,12 @@ try {
     // Win & Dead in both modes
     g.mode = 'bossrush'; g.runBosses = 4; g.newRecord = true; g._settleRun(true);
     g.state = 'win'; paintState();
+    const winIds = g.hud.taps.map(tp => tp.id);
     g.state = 'dead'; paintState();
-    g.mode = 'standard'; g._settleRun(false); g.reviveLeft = 0;
+    g.mode = 'standard'; g._settleRun(false); g.reviveLeft = 1;
+    g.state = 'dead'; paintState();
+    const deadIds = g.hud.taps.map(tp => tp.id);
+    g.reviveLeft = 0;
     g.state = 'dead'; paintState();
     g.state = 'win'; paintState();
   `;
@@ -667,12 +671,15 @@ try {
     ${paintCgStatesExpr}
     return {
       platform: window.__WEB_PLATFORM__,
+      disableAds: !!window.__DISABLE_ADS__,
+      noAdBtnsOnDead: !deadIds.includes('revive') && !deadIds.includes('double'),
+      noAdBtnsOnWin: !winIds.includes('double'),
       cjk: Array.from(window.__CJK__),
     };
   `);
   record(
-    'CrazyGames EN i18n Zero CJK Rendered (Portrait + Landscape)',
-    enCheck.platform === 'crazygames' && enCheck.cjk.length === 0,
+    'CrazyGames EN i18n Zero CJK & Basic Launch Ads Hidden (Portrait + Landscape)',
+    enCheck.platform === 'crazygames' && enCheck.disableAds && enCheck.noAdBtnsOnDead && enCheck.noAdBtnsOnWin && enCheck.cjk.length === 0,
     JSON.stringify(enCheck)
   );
 

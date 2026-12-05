@@ -2379,6 +2379,7 @@ export class HUD {
       glowText(ctx, build, W / 2, dailyY + dailyH + 22, `500 ${clamp(H * 0.021, 11, 18)}px ${FONT}`, C.cyanDim);
     }
 
+    const adsOn = Platform.adsAvailable();
     if (win) {
       if (isRush) {
         this.button(bx, by, bw, bh, '再来一局', C.gold, 'restart', true);
@@ -2389,14 +2390,15 @@ export class HUD {
       }
       by += bh + gap;
     } else {
-      if (game.reviveLeft > 0) {
+      const canRevive = adsOn && game.reviveLeft > 0;
+      if (canRevive) {
         this.button(bx, by, bw, bh, '看广告复活', C.magenta, 'revive', true);
         by += bh + gap;
       }
-      this.button(bx, by, bw, bh, '重新开始', C.cyan, 'restart', false);
+      this.button(bx, by, bw, bh, '重新开始', C.cyan, 'restart', !canRevive);
       by += bh + gap;
     }
-    if (aw && aw.total > 0) {
+    if (adsOn && aw && aw.total > 0) {
       const dblH = Math.round(bh * 0.82);
       if (game.runDoubled || aw.total - (game.runDoubledAmt || 0) <= 0) {
         this.button(bx, by, bw, dblH, '晶核已翻倍', 'rgba(255,210,74,0.5)', 'doubled', false, true);
@@ -2422,7 +2424,7 @@ export class HUD {
     if (land && build) {
       wrapText(ctx, build, bx + bw / 2, by + subH + 14, bw, clamp(H * 0.026, 10, 18), `500 ${clamp(H * 0.021, 9.5, 16)}px ${FONT}`, C.cyanDim, 'center');
     }
-    if (!win && game.reviveLeft <= 0) {
+    if (adsOn && !win && game.reviveLeft <= 0) {
       glowText(ctx, '（本局复活机会已用完）', land ? bx + bw / 2 : W / 2, H * 0.965, `500 ${clamp(H * 0.020, 10, 15)}px ${FONT}`, C.dim);
     }
   }

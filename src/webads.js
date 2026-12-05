@@ -15,12 +15,14 @@ const mode = g ? (g.__WEB_PLATFORM__ || (g.PokiSDK ? 'poki' : (g.CrazyGames ? 'c
 let ready = false;
 let initP = null;
 let adBusy = false;
+let adsDisabled = !!(g && g.__DISABLE_ADS__);
 let loadDone = false;
 let loadingStarted = false;
 let loadingStopped = false;
 let wantGameplay = false;
 let sentGameplay = false;
 const readyCbs = [];
+const adsChangeCbs = [];
 
 const AD_TIMEOUT_MS = 120000; // 回调丢失时的兜底，避免游戏永远卡在“广告中”
 
@@ -29,6 +31,13 @@ function emit(name) {
 }
 function adStart() { adBusy = true; emit('nm-ad-start'); }
 function adEnd() { adBusy = false; emit('nm-ad-end'); }
+function disableAds() {
+  if (adsDisabled) return;
+  adsDisabled = true;
+  for (let i = 0; i < adsChangeCbs.length; i++) {
+    try { adsChangeCbs[i](false); } catch (e) {}
+  }
+}
 
 function flushLifecycle() {
   if (!ready || !g) return;
@@ -66,6 +75,7 @@ function flushLifecycle() {
 
 // CrazyGames 视频广告 → Promise<boolean>（true = 完整播放结束；false = 出错/无填充）
 function cgRequestAd(type) {
+  if (adsDisabled) return Promise.resolve(false);
   return new Promise((resolve) => {
     let done = false;
     let timer = 0;
@@ -81,7 +91,13 @@ function cgRequestAd(type) {
       g.CrazyGames.SDK.ad.requestAd(type, {
         adStarted: () => adStart(),
         adFinished: () => finish(true),
-        adError: () => finish(false),
+        adError: (err) => {
+          const code = err && (err.code || err.error || err.reason);
+          if (code === 'adsDisabled' || code === 'adsDisabledBasicLaunch' || code === 'adblock' || code === 'sdkDisabled') {
+            disableAds();
+          }
+          finish(false);
+        },
       });
     } catch (e) {
       finish(false);
@@ -93,6 +109,10 @@ export const WebAds = {
   mode,
   get busy() { return adBusy; },
   get ready() { return ready; },
+  get adsAvailable() { return !adsDisabled; },
+  onAdsChange(cb) {
+    if (cb) adsChangeCbs.push(cb);
+  },
   init() {
     if (!g || initP) return initP;
     initP = (async () => {
@@ -108,6 +128,13 @@ export const WebAds = {
         try { await g.CrazyGames.SDK.init(); } catch (e) {}
         ready = true;
         flushLifecycle();
+        try {
+          if (g.CrazyGames.SDK.environment === 'disabled') disableAds();
+          else if (!adsDisabled && g.CrazyGames.SDK.ad && typeof g.CrazyGames.SDK.ad.hasAdblock === 'function') {
+            const blocked = await g.CrazyGames.SDK.ad.hasAdblock();
+            if (blocked) disableAds();
+          }
+        } catch (e) {}
       }
       if (ready) {
         while (readyCbs.length) {
@@ -156,7 +183,7 @@ export const WebAds = {
   // 插屏/中段广告：死亡结算等 gameplay 间隙调用（不一定会真的出广告，由门户决定）
   async commercialBreak() {
     if (initP) await initP;
-    if (!ready || adBusy) return;
+    if (!ready || adBusy || adsDisabled) return;
     try {
       if (mode === 'poki') {
         await g.PokiSDK.commercialBreak(() => adStart());
@@ -169,8 +196,8 @@ export const WebAds = {
   // 激励视频：返回 true=完整看完发奖；false=跳过/失败不发奖；null=非门户环境，交回模拟
   async showRewarded() {
     if (initP) await initP;
-    if (!mode) return null;
-    if (!ready || adBusy) return false; // 门户环境下 SDK 不可用（被屏蔽等）：不伪造奖励
+    if (!mode) return adsDisabled ? false : null;
+    if (!ready || adBusy || adsDisabled) return false; // 门户环境下 SDK 不可用或 Basic Launch 禁广告：不伪造奖励
     if (mode === 'poki') {
       try {
         const ok = await g.PokiSDK.rewardedBreak(() => adStart());

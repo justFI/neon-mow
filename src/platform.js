@@ -154,6 +154,11 @@ export const Platform = {
   gameplayStart() { WebAds.gameplayStart(); },
   gameplayStop() { WebAds.gameplayStop(); },
   commercialBreak() { return WebAds.commercialBreak(); },
+  adsAvailable() {
+    if (hasTT) return !!this._adUnitId && !!(tt.canIUse && tt.canIUse('createRewardedVideoAd'));
+    return WebAds.adsAvailable;
+  },
+  onAdsChange(cb) { if (!hasTT) WebAds.onAdsChange(cb); },
   onCloudReady(cb) { if (!hasTT) WebAds.onReady(cb); },
 
   setAdUnitId(id) { this._adUnitId = id; },

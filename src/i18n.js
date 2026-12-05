@@ -236,6 +236,7 @@ const DICT = {
   '声音': 'Audio',
   '继续游戏': 'Resume',
   '返回主菜单': 'Main Menu',
+  '当前暂未开放广告': 'Ads unavailable right now',
 };
 
 export const I18N = {

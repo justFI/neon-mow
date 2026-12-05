@@ -37,7 +37,8 @@ const portalHtmlBase = tpl.replace(
 
 const portals = {
   poki: `<script>window.__WEB_PLATFORM__='poki';</script><script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js"></script>`,
-  crazygames: `<script>window.__WEB_PLATFORM__='crazygames';</script><script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>`,
+  // CrazyGames Basic Launch 阶段平台强制禁用广告；升至 Full Launch 时去掉 window.__DISABLE_ADS__=true; 即可启用激励/插屏广告
+  crazygames: `<script>window.__WEB_PLATFORM__='crazygames';window.__DISABLE_ADS__=true;</script><script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>`,
 };
 for (const [name, tags] of Object.entries(portals)) {
   const dir = `web-dist/${name}`;

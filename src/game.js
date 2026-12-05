@@ -193,6 +193,7 @@ export class Game {
       }
       if (changed && this.hud) this.hud.dirty = true;
     });
+    Platform.onAdsChange(() => { if (this.hud) this.hud.dirty = true; });
 
     this.joy = { visible: Platform.isTouch, active: false, id: null, bx: 0, by: 0, px: 0, py: 0 };
     this.keys = {};
@@ -1527,6 +1528,7 @@ export class Game {
 
   /** 结算页：看广告翻倍本局晶核（每局一次） */
   async _tryDouble() {
+    if (!Platform.adsAvailable()) return;
     const a = this.runAward;
     const extra = a ? a.total - (this.runDoubledAmt || 0) : 0;
     if (!a || extra <= 0 || this.runDoubled) return;
@@ -1539,6 +1541,7 @@ export class Game {
       this.hud.toast('+' + extra + ' ' + t('晶核') + ' · ' + t('翻倍成功'));
     } else {
       if (Platform.isMini && !ADS.rewardedUnitId) this.hud.toast('广告位未配置');
+      else if (!Platform.adsAvailable()) this.hud.toast('当前暂未开放广告');
       else this.hud.toast('未看完广告，无法翻倍');
     }
     this.hud.dirty = true;
@@ -1598,7 +1601,7 @@ export class Game {
   }
 
   async _tryRevive() {
-    if (this.reviveLeft <= 0) return;
+    if (!Platform.adsAvailable() || this.reviveLeft <= 0) return;
     this.hud.toast('拉取广告中…');
     const ok = await Platform.showRewarded();
     if (ok) {
@@ -1626,6 +1629,7 @@ export class Game {
       this.hud.toast('复活成功 · 2 秒无敌');
     } else {
       if (Platform.isMini && !ADS.rewardedUnitId) this.hud.toast('广告位未配置');
+      else if (!Platform.adsAvailable()) this.hud.toast('当前暂未开放广告');
       else this.hud.toast('未看完广告，无法复活');
     }
   }
