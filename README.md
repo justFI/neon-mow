@@ -1,6 +1,8 @@
 # 霓虹割草 Neon Mow — 可玩版说明
 
-3D 俯视割草（horde-survival），抖音小游戏方向。当前是**可玩 MVP**：核心战斗、成长、广告复活、结算分享链路已跑通。
+3D 俯视割草（horde-survival），支持 Web / CrazyGames / Poki / 抖音小游戏。
+
+> **开源协议**：本项目代码基于 [MIT License](LICENSE) 开源；封面插画由 Meshy AI 生成，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 协议。
 
 ---
 
